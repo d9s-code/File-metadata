@@ -371,6 +371,20 @@ button.start-editing-button:hover:not(:disabled),
   padding: 1.25rem;
   width: 360px;
   max-width: calc(100vw - 2rem);
+  /* Never taller than the window: a long form scrolls inside it. */
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A form's Cancel / Save stay in reach at the bottom while it scrolls. */
+.modal-dialog form > .modal-actions:last-child {
+  position: sticky;
+  bottom: -1.25rem;
+  margin: 0 -1.25rem -1.25rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--card-bg);
+  border-top: 1px solid var(--border);
+  z-index: 2;
 }
 .modal-dialog p {
   margin: 0 0 1rem 0;

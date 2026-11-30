@@ -3,6 +3,7 @@ import {
   scanOnScan,
   DEFAULT_SETTINGS,
   addForUncovered,
+  beamOf,
   breakSynchronism,
   isWholeCollects,
   lengthenShort,
@@ -273,5 +274,19 @@ describe("spread RF: agile, hopping, several at once", () => {
     expect(hop.coverage).toBeCloseTo(0.5, 6);
     const div = planMode({ ...m, rfBehaviour: { kind: "diverse", channels_mhz: [9310, 9400] } }, [{ freq_mhz: 9400, dwell_time_ms: 9, collect_time_ms: 0 }], 100, S3);
     expect(div.issue).not.toBe("too_short");
+  });
+});
+
+describe("each Emitter's own beamwidth", () => {
+  const dwells = [{ freq_mhz: 3000, dwell_time_ms: 100, collect_time_ms: 50 }];
+  const base = { key: "k", emitterId: "e", emitterName: "E", modeName: "M", priType: "fixed", rf: [2990, 3010] as [number, number], longestIntervalUs: 1000, frameUs: null, scanS: [6, 6] as [number, number], priority: null, confirmationQuantity: null };
+  it("works the illumination out with the Mode's beamwidth, else the planner's default", () => {
+    const s = { ...DEFAULT_SETTINGS, beamwidthDeg: 3 };
+    const wide = planMode({ ...base, beamwidthDeg: 6, beamFrom: "scan" }, dwells, 200, s);
+    const own = planMode({ ...base }, dwells, 200, s);
+    expect(wide.illuminationMs).toBeCloseTo((6000 * 6) / 360);
+    expect(own.illuminationMs).toBeCloseTo((6000 * 3) / 360);
+    expect(beamOf({ ...base, beamwidthDeg: 2 }, s)).toBe(2);
+    expect(beamOf({ ...base, beamwidthDeg: null }, s)).toBe(3);
   });
 });

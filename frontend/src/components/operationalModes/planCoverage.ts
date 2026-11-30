@@ -3,8 +3,10 @@
  * so it can be tested on its own. A Mode covers a planned value when its
  * range, with its delta, holds the whole planned value; a planned stagger
  * when its steps match in order (each within the step tolerance) — or, with
- * the Mode's PRI range matching on, starting from any step. */
-import type { PlannedCombination, PlannedStagger, PlannedValue } from "../../api/operationalModes";
+ * the Mode's PRI range matching on, starting from any step. A jittered PRI
+ * is checked on its own terms (see coversJittered) — or not at all, when its
+ * check is off. */
+import type { PlannedBehaviour, PlannedCombination, PlannedJitteredPri, PlannedStagger, PlannedValue } from "../../api/operationalModes";
 import type { Mode } from "../../types/domain";
 import type { TreeNode } from "./opTree";
 
@@ -22,15 +24,19 @@ export interface EffectivePlan {
   dwellSwitch: boolean;
   /** PW goes with each PRI (or stagger step). */
   paired: boolean;
+  /** The PRI as jittered PRIs, instead of values. */
+  jittered: PlannedJitteredPri[];
+  /** How each changes, from the operational mode that plans it. */
+  behaviour: Partial<Record<PlanParam, PlannedBehaviour>>;
 }
 
-const plansPri = (p: { pri?: PlannedValue[]; pri_stagger?: PlannedStagger[] } | null | undefined) =>
-  !!(p?.pri?.length || p?.pri_stagger?.length);
+const plansPri = (p: { pri?: PlannedValue[]; pri_stagger?: PlannedStagger[]; pri_jittered?: PlannedJitteredPri[] } | null | undefined) =>
+  !!(p?.pri?.length || p?.pri_stagger?.length || p?.pri_jittered?.length);
 
 /** Its plan, a parameter it plans none of taken from the nearest one above
  * it that does. PW paired with PRI comes with that PRI. */
 export function effectivePlan(node: TreeNode, byId: Map<string, TreeNode>): EffectivePlan {
-  const out: EffectivePlan = { values: {}, staggers: [], from: {}, dwellSwitch: false, paired: false };
+  const out: EffectivePlan = { values: {}, staggers: [], from: {}, dwellSwitch: false, paired: false, jittered: [], behaviour: {} };
   let current: TreeNode | undefined = node;
   const seen = new Set<string>();
   while (current && !seen.has(current.op.id)) {
@@ -39,18 +45,22 @@ export function effectivePlan(node: TreeNode, byId: Map<string, TreeNode>): Effe
     if (out.from.rf === undefined && plan.rf?.length) {
       out.values.rf = plan.rf;
       out.from.rf = current.op.name;
+      if (plan.rf_behaviour) out.behaviour.rf = plan.rf_behaviour;
     }
     if (out.from.pri === undefined && plansPri(plan)) {
       out.values.pri = plan.pri?.length ? plan.pri : undefined;
       out.staggers = plan.pri_stagger ?? [];
+      out.jittered = plan.pri_jittered ?? [];
       out.from.pri = current.op.name;
       out.dwellSwitch = !!plan.pri_dwell_switch;
       out.paired = !!plan.pri_pw_paired;
+      if (plan.pri_behaviour) out.behaviour.pri = plan.pri_behaviour;
       if (out.paired) out.from.pw = current.op.name;
     }
     if (out.from.pw === undefined && plan.pw?.length) {
       out.values.pw = plan.pw;
       out.from.pw = current.op.name;
+      if (plan.pw_behaviour) out.behaviour.pw = plan.pw_behaviour;
     }
     current = current.op.parent_id ? byId.get(current.op.parent_id) : undefined;
   }
@@ -95,11 +105,38 @@ export function coversStagger(m: Mode, st: PlannedStagger, tol: number): boolean
   return false;
 }
 
-/** One combination: an RF, a PRI (a value or a stagger) and a PW. */
+/** A jitter range in µs at this PRI (a percent of it: of its middle). */
+export function jitterUs(j: { min: number; max?: number | null; unit: "us" | "percent" }, pri: { min: number; max?: number | null }): [number, number] {
+  const hiJ = j.max ?? j.min;
+  if (j.unit === "us") return [j.min, hiJ];
+  const mid = (pri.min + (pri.max ?? pri.min)) / 2;
+  return [(j.min / 100) * mid, (hiJ / 100) * mid];
+}
+
+/** A Fixed Mode covers a jittered PRI when its PRI with its jitter (and their
+ * deltas) reaches over the whole planned range, and its jitter holds each
+ * planned jitter range (a percent taken of the PRI's middle). */
+export function coversJittered(m: Mode, j: PlannedJitteredPri): boolean {
+  if (m.pri_type !== "fixed") return false;
+  const pri = modeRange(m, "pri");
+  const l = m.line;
+  if (!pri || !l) return false;
+  const jd = l.jitter_delta ?? 0;
+  const jLo = Math.max(0, (l.jitter_min_us ?? 0) - jd);
+  const jHi = (l.jitter_max_us ?? 0) + jd;
+  if (pri[0] - jHi > j.min + EPS || pri[1] + jHi < (j.max ?? j.min) - EPS) return false;
+  return j.jitter.every((x) => {
+    const [lo, h] = jitterUs(x, j);
+    return lo >= jLo - EPS && h <= jHi + EPS;
+  });
+}
+
+/** One combination: an RF, a PRI (a value, a stagger or a jittered PRI) and a PW. */
 export interface Combination {
   rf?: PlannedValue;
   pri?: PlannedValue;
   stagger?: PlannedStagger;
+  jittered?: PlannedJitteredPri;
   pw?: PlannedValue;
 }
 
@@ -117,6 +154,7 @@ export function combinations(plan: EffectivePlan): Combination[] {
   const pris: Combination[] = [
     ...(plan.values.pri ?? []).map((v) => ({ pri: v, ...(plan.paired ? { pw: pairedPw(v) } : {}) })),
     ...plan.staggers.map((st) => ({ stagger: st, ...(plan.paired ? { pw: pairedPw(st) } : {}) })),
+    ...plan.jittered.map((j) => ({ jittered: j })),
   ];
   let out: Combination[] = [{}];
   if (plan.values.rf?.length) out = out.flatMap((c) => plan.values.rf!.map((v) => ({ ...c, rf: v })));
@@ -131,6 +169,8 @@ export function coversAll(m: Mode, c: Combination, tol: number): boolean {
     (!c.rf || covers(m, "rf", c.rf)) &&
     (!c.pri || covers(m, "pri", c.pri)) &&
     (!c.stagger || coversStagger(m, c.stagger, tol)) &&
+    // A jittered PRI not checked against the Modes leaves the PRI out.
+    (!c.jittered || c.jittered.check === false || coversJittered(m, c.jittered)) &&
     (!c.pw || covers(m, "pw", c.pw))
   );
 }
@@ -144,6 +184,8 @@ export interface PlanChip {
   text: string;
   note?: string | null;
   covered: boolean;
+  /** False: shown, but not checked against the Modes (a jittered PRI with its check off). */
+  checked?: boolean;
 }
 
 export interface PlanCoverage {
@@ -164,6 +206,18 @@ export function valueText(v: PlannedValue, p: PlanParam): string {
   return `${rangeText(v.min, hi(v))} ${PLAN_UNIT[p]}${dwell}${pw}`;
 }
 
+/** "990–1010 µs, jitter 2–5 µs / 1–2 %". */
+export function jitteredText(j: PlannedJitteredPri): string {
+  const jit = j.jitter.map((x) => `${rangeText(x.min, x.max ?? x.min)} ${x.unit === "percent" ? "%" : "µs"}`).join(" / ");
+  return `${rangeText(j.min, j.max ?? j.min)} µs, jitter ${jit}`;
+}
+
+/** " · pulse to pulse, at random". */
+export function behaviourText(b: PlannedBehaviour | null | undefined): string {
+  if (!b) return "";
+  return ` · ${b.changes === "pulse" ? "pulse to pulse" : "group to group"}, ${b.order === "sequence" ? "in sequence" : "at random"}`;
+}
+
 /** "300/400/500 µs", with "↔ PW 1/2/1 µs" when paired. */
 export function staggerText(st: PlannedStagger): string {
   return `${st.steps.map(n).join("/")} µs${st.pw_steps?.length ? ` ↔ PW ${st.pw_steps.map(n).join("/")} µs` : ""}`;
@@ -173,18 +227,19 @@ export function staggerText(st: PlannedStagger): string {
 export function planCoverage(node: TreeNode, byId: Map<string, TreeNode>, tol: number): PlanCoverage | null {
   const own = node.op.plan;
   if (!own || !(own.rf?.length || plansPri(own) || own.pw?.length)) return null;
+  const how = (k: PlanParam) => behaviourText(own[`${k}_behaviour`]);
   const plan = effectivePlan(node, byId);
   const modes = node.allModes;
   const chips: PlanChip[] = [];
   (own.rf ?? []).forEach((v, i) =>
-    chips.push({ key: `rf${i}`, label: "RF", text: valueText(v, "rf"), note: v.note, covered: modes.some((m) => covers(m, "rf", v)) }),
+    chips.push({ key: `rf${i}`, label: "RF", text: valueText(v, "rf") + how("rf"), note: v.note, covered: modes.some((m) => covers(m, "rf", v)) }),
   );
   (own.pri ?? []).forEach((v, i) => {
     const pw = own.pri_pw_paired ? pairedPw(v) : undefined;
     chips.push({
       key: `pri${i}`,
       label: own.pri_dwell_switch ? "PRI D&S" : "PRI",
-      text: valueText(v, "pri"),
+      text: valueText(v, "pri") + how("pri"),
       note: v.note,
       covered: modes.some((m) => covers(m, "pri", v) && (!pw || covers(m, "pw", pw))),
     });
@@ -194,13 +249,23 @@ export function planCoverage(node: TreeNode, byId: Map<string, TreeNode>, tol: n
     chips.push({
       key: `st${i}`,
       label: "PRI stagger",
-      text: staggerText(st),
+      text: staggerText(st) + how("pri"),
       note: st.note,
       covered: modes.some((m) => coversStagger(m, st, tol) && (!pw || covers(m, "pw", pw))),
     });
   });
+  (own.pri_jittered ?? []).forEach((j, i) =>
+    chips.push({
+      key: `jit${i}`,
+      label: "PRI jittered",
+      text: jitteredText(j) + how("pri"),
+      note: j.note,
+      covered: j.check === false || modes.some((m) => coversJittered(m, j)),
+      checked: j.check !== false,
+    }),
+  );
   (own.pw ?? []).forEach((v, i) =>
-    chips.push({ key: `pw${i}`, label: "PW", text: valueText(v, "pw"), note: v.note, covered: modes.some((m) => covers(m, "pw", v)) }),
+    chips.push({ key: `pw${i}`, label: "PW", text: valueText(v, "pw") + how("pw"), note: v.note, covered: modes.some((m) => covers(m, "pw", v)) }),
   );
   const combos = combinations(plan).map((combo) => ({ combo, mode: coveredBy(modes, combo, tol) }));
   return { plan, chips, combos, uncovered: combos.filter((c) => !c.mode).length };
@@ -211,13 +276,15 @@ export function comboText(c: Combination): string {
   if (c.rf) parts.push(`RF ${rangeText(c.rf.min, hi(c.rf))} MHz`);
   if (c.pri) parts.push(`PRI ${rangeText(c.pri.min, hi(c.pri))} µs`);
   if (c.stagger) parts.push(`PRI stagger ${c.stagger.steps.map(n).join("/")} µs`);
+  if (c.jittered) parts.push(`PRI jittered ${jitteredText(c.jittered)}${c.jittered.check === false ? " (not checked)" : ""}`);
   if (c.pw) parts.push(`PW ${rangeText(c.pw.min, hi(c.pw))} µs`);
   return parts.join(" · ");
 }
 
 /** A combination as a Mode to make — RF, a PRI (a range or a stagger) and PW all needed; null when one isn't planned. */
 export function asModeCombination(c: Combination): PlannedCombination | null {
-  if (!c.rf || !c.pw || !(c.pri || c.stagger)) return null;
+  // A jittered PRI is defined on its own terms: no Mode is made from it here.
+  if (!c.rf || !c.pw || !(c.pri || c.stagger) || c.jittered) return null;
   return {
     rf_min_mhz: c.rf.min,
     rf_max_mhz: hi(c.rf),

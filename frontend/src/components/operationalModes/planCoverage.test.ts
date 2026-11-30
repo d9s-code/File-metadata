@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { buildTree } from "./opTree";
-import { asModeCombination, combinations, comboText, covers, coversStagger, effectivePlan, planCoverage } from "./planCoverage";
+import {
+  asModeCombination,
+  combinations,
+  comboText,
+  covers,
+  coversJittered,
+  coversStagger,
+  effectivePlan,
+  jitterUs,
+  planCoverage,
+} from "./planCoverage";
 import type { OperationalMode } from "../../api/operationalModes";
 import type { Mode } from "../../types/domain";
 
@@ -101,7 +111,7 @@ describe("a plan against the Modes", () => {
   });
 
   it("a stagger with a PW per step makes a Stagger Mode spanning its PWs", () => {
-    const plan = { values: { rf: [{ min: 9400, max: 9450 }] }, staggers: [{ steps: [300, 400], pw_steps: [1, 2], frame_time_delta_us: 2 }], from: {}, dwellSwitch: false, paired: true };
+    const plan = { values: { rf: [{ min: 9400, max: 9450 }] }, staggers: [{ steps: [300, 400], pw_steps: [1, 2], frame_time_delta_us: 2 }], from: {}, dwellSwitch: false, paired: true, jittered: [], behaviour: {} };
     const [c] = combinations(plan);
     expect(asModeCombination(c)).toEqual({
       rf_min_mhz: 9400,
@@ -111,5 +121,41 @@ describe("a plan against the Modes", () => {
       pw_min_us: 1,
       pw_max_us: 2,
     });
+  });
+});
+
+describe("a jittered PRI, on its own terms", () => {
+  const jittered = (pri: number, delta: number, jMin: number, jMax: number) =>
+    ({
+      id: "j",
+      name: "j",
+      pri_type: "fixed",
+      operational_mode_id: "s",
+      line: { rf_min_mhz: 9400, rf_max_mhz: 9450, rf_delta: 0, pw_min_us: 1, pw_max_us: 1, pw_delta: 0, pri_min_us: pri, pri_max_us: pri, pri_delta: delta, jitter_min_us: jMin, jitter_max_us: jMax },
+    }) as unknown as Mode;
+  const planned = { min: 990, max: 1010, jitter: [{ min: 2, max: 5, unit: "us" as const }, { min: 0.5, max: 0.8, unit: "percent" as const }] };
+
+  it("is covered by a Mode whose nominal PRI with its jitter reaches over it, and whose jitter holds each range", () => {
+    // 1000 ± 0 with a jitter of 0–10 µs: reaches 990–1010; 0.5–0.8 % of 1000 = 5–8 µs.
+    expect(coversJittered(jittered(1000, 0, 0, 10), planned)).toBe(true);
+    // Jitter only up to 6 µs: 8 µs (0.8 %) is outside it.
+    expect(coversJittered(jittered(1000, 0, 0, 6), planned)).toBe(false);
+    // Nominal too far off.
+    expect(coversJittered(jittered(1020, 0, 0, 10), planned)).toBe(false);
+    expect(jitterUs({ min: 1, max: 2, unit: "percent" }, { min: 900, max: 1100 })).toEqual([10, 20]);
+  });
+
+  it("isn't counted as uncovered when it isn't checked against the Modes", () => {
+    const ops2 = [op("s", "SEARCH", null, { rf: [{ min: 9400, max: 9450 }], pri_jittered: [{ ...planned, check: false }], pw: [{ min: 1 }] })];
+    const { byId } = buildTree(ops2, [jittered(500, 0, 0, 1)]);
+    const cov = planCoverage(byId.get("s")!, byId, 1)!;
+    const chip = cov.chips.find((c) => c.label === "PRI jittered")!;
+    expect(chip.checked).toBe(false);
+    expect(cov.uncovered).toBe(0);
+    expect(comboText(cov.combos[0].combo)).toContain("(not checked)");
+    // Checked, the same Mode doesn't cover it.
+    const ops3 = [op("s", "SEARCH", null, { rf: [{ min: 9400, max: 9450 }], pri_jittered: [planned], pw: [{ min: 1 }] })];
+    const t3 = buildTree(ops3, [jittered(500, 0, 0, 1)]);
+    expect(planCoverage(t3.byId.get("s")!, t3.byId, 1)!.uncovered).toBe(1);
   });
 });

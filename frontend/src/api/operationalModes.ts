@@ -72,6 +72,29 @@ export interface PlannedStagger {
   pw_steps?: number[] | null;
 }
 
+/** One jitter range of a jittered PRI, in µs or as a percent of the PRI. */
+export interface PlannedJitter {
+  min: number;
+  max?: number | null;
+  unit: "us" | "percent";
+}
+
+/** A jittered PRI: its range as seen (µs) and one or more jitter ranges —
+ * checked against the Modes unless `check` is off. */
+export interface PlannedJitteredPri {
+  min: number;
+  max?: number | null;
+  jitter: PlannedJitter[];
+  check?: boolean;
+  note?: string | null;
+}
+
+/** How a parameter's value changes: pulse to pulse or group to group, in sequence or at random. */
+export interface PlannedBehaviour {
+  changes: "pulse" | "group";
+  order?: "sequence" | "random";
+}
+
 /** The values planned for an operational mode — several RF, PRI and PW each.
  * One it plans none of comes from the one above it. */
 export interface OperationalModePlan {
@@ -83,6 +106,11 @@ export interface OperationalModePlan {
   /** PW goes with PRI, pulse to pulse: each PRI (or stagger step) carries its PW. */
   pri_pw_paired?: boolean;
   pw?: PlannedValue[];
+  /** PRI as jittered PRIs instead. */
+  pri_jittered?: PlannedJitteredPri[];
+  rf_behaviour?: PlannedBehaviour | null;
+  pri_behaviour?: PlannedBehaviour | null;
+  pw_behaviour?: PlannedBehaviour | null;
 }
 
 /** A comment on an Emitter's plan: on one operational mode, or (none) on the whole. */

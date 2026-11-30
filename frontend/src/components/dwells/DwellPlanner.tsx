@@ -9,6 +9,7 @@ import { PlannerTimeline } from "./PlannerTimeline";
 import {
   DEFAULT_SETTINGS,
   addForUncovered,
+  beamOf,
   breakSynchronism,
   isWholeCollects,
   lengthenShort,
@@ -74,6 +75,8 @@ function usePlannerModes(platformIds: string[]): PlannerMode[] | undefined {
             scanPattern: scan?.pattern ?? null,
             groupScanS: m.planner?.group_scan_s ?? null,
             illuminationTimeMs: e.illumination_time_ms ?? null,
+            beamwidthDeg: scan?.beam_az_deg ?? e.beam_az_deg ?? null,
+            beamFrom: scan?.beam_az_deg ? "scan" : e.beam_az_deg ? "emitter" : null,
             operationalMode: m.planner?.operational_mode ?? null,
             scanIlluminationMs: timing?.illuminationMs?.nom ?? null,
             looks:
@@ -282,7 +285,7 @@ export function DwellPlanner({
               <option value="collect">collect</option>
             </select>
           </label>
-          {numberSetting("beamwidthDeg", "Beamwidth", "°", 0.1, "The scanning radars' antenna beamwidth: how long each scan lights the Platform")}
+          {numberSetting("beamwidthDeg", "Default beamwidth", "°", 0.1, "For an Emitter with no beamwidth of its own (none on its scans): how long each scan lights the Platform. Each Emitter's own — its Mode's scan's, else the narrowest of its scans' — comes first.")}
           {numberSetting("horizonS", "Within", "s", 0.1, "The time allowed to intercept")}
         </div>
       </div>
@@ -363,7 +366,7 @@ export function DwellPlanner({
                   </th>
                   <th
                     className="num"
-                    title={`Illumination time: how long its main beam is on the Platform each scan — its operational mode's where set, else its Emitter's, else scan period × ${num(settings.beamwidthDeg)}° ÷ 360°; — : not scanning, illuminated all the time`}
+                    title={`Illumination time: how long its main beam is on the Platform each scan — its scan's where it works one out, else its Emitter's, else scan period × its beamwidth ÷ 360° (its scan's, its Emitter's, else the default ${num(settings.beamwidthDeg)}°); — : not scanning, illuminated all the time`}
                   >
                     Illumination time
                   </th>
@@ -421,14 +424,20 @@ export function DwellPlanner({
                               ? `Worked out from its scan ${p.mode.scanName} (${patternName(p.mode.scanPattern ?? "")})${p.mode.scanFrom === "operational" ? `, its operational mode ${p.mode.scanFromOperational}'s` : ""}`
                               : p.illuminationFrom === "emitter"
                                 ? `Its Emitter's illumination time${p.mode.scanName ? ` (its scan, ${p.mode.scanName}, can't work one out)` : " (it has no scan)"}`
-                                : `Scan period × ${num(settings.beamwidthDeg)}° ÷ 360°`
+                                : `Scan period × ${num(beamOf(p.mode, settings))}° ÷ 360° — ${
+                                    p.mode.beamFrom === "scan"
+                                      ? `the beamwidth of its scan, ${p.mode.scanName}`
+                                      : p.mode.beamFrom === "emitter"
+                                        ? "its Emitter's beamwidth (the narrowest of its scans)"
+                                        : "the planner's default beamwidth: its Emitter has none — give one of its scans a beamwidth"
+                                  }`
                           }
                         >
                           {p.illuminationFrom === "scan"
                             ? p.mode.scanName
                             : p.illuminationFrom === "emitter"
                               ? "Emitter's"
-                              : `${num(settings.beamwidthDeg)}° beam`}
+                              : `${num(beamOf(p.mode, settings))}° beam${p.mode.beamFrom ? "" : " (default)"}`}
                         </span>
                       )}
                       {p.mode.scanS ? (
@@ -495,7 +504,7 @@ export function DwellPlanner({
               <li>
                 A Mode&apos;s scan is its own, else its operational mode&apos;s: scanning, it illuminates the Platform once each revisit (a
                 raster several times a frame, a bar apart) for the illumination time worked out from the scan, else its Emitter&apos;s own (Edit
-                details), else {num(settings.beamwidthDeg)}° ÷ 360° of the scan period — its EW Group&apos;s range without a scan. A tracking scan,
+                details), else its beamwidth ÷ 360° of the scan period — its scan&apos;s beamwidth, else its Emitter&apos;s (the narrowest of its scans&apos;), else the default {num(settings.beamwidthDeg)}° — its EW Group&apos;s range without a scan. A tracking scan,
                 or none, illuminates it all the time. A range is tried at both ends and the middle; the worst counts. A scan&apos;s{" "}
                 <strong>blanked sectors</strong> count as never caught, by their share of the bearings.
               </li>

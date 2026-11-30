@@ -785,6 +785,21 @@ def mdf_unsaved_changes(mdf_id: UUID, db: Session = Depends(get_db), _=Depends(r
     return mdf_unsaved(db, _get_mdf_or_404(db, mdf_id))
 
 
+@router.post("/{mdf_id}/discard", dependencies=[Depends(verify_csrf)])
+def discard_mdf_changes(mdf_id: UUID, db: Session = Depends(get_db), user=Depends(require_role(Role.editor))) -> dict:
+    """Puts its pins and dwell files back as its latest saved version had
+    them — the changes not saved, undone. Audited."""
+    from app.services.discard_service import NothingToDiscard, discard_mdf
+
+    mdf = _get_mdf_or_404(db, mdf_id)
+    if mdf.is_deleted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This MDF is in the Trash — restore it first")
+    try:
+        return discard_mdf(db, mdf, user.id)
+    except NothingToDiscard as err:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(err)) from err
+
+
 @router.get("/{mdf_id}/coverage")
 def get_mdf_coverage(mdf_id: UUID, db: Session = Depends(get_db), _=Depends(require_role(Role.viewer))) -> list[dict]:
     """Each pinned Platform version with what its Emitters cover — for the MDF's charts."""

@@ -654,6 +654,21 @@ def platform_unsaved_changes(
     return platform_unsaved(db, _get_platform_or_404(db, platform_id))
 
 
+@router.post("/{platform_id}/discard", dependencies=[Depends(verify_csrf)])
+def discard_platform_changes(platform_id: UUID, db: Session = Depends(get_db), user=Depends(require_role(Role.editor))) -> dict:
+    """Puts its Emitter pins, affiliation, base and speed back as its latest
+    saved version had them — the changes not saved, undone. Audited."""
+    from app.services.discard_service import NothingToDiscard, discard_platform
+
+    platform = _get_platform_or_404(db, platform_id)
+    if platform.is_deleted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This Platform is in the Trash — restore it first")
+    try:
+        return discard_platform(db, platform, user.id)
+    except NothingToDiscard as err:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(err)) from err
+
+
 @router.get("/{platform_id}/coverage")
 def get_platform_coverage(
     platform_id: UUID, db: Session = Depends(get_db), _=Depends(require_role(Role.viewer))

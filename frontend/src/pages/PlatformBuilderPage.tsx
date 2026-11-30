@@ -16,7 +16,7 @@ import { MenuButton } from "../components/common/MenuButton";
 import { EntityHeader } from "../components/common/EntityHeader";
 import { PlatformDwells } from "../components/dwells/PlatformDwells";
 import { LatestVersion, SaveVersionButton } from "../components/versioning/SaveVersionButton";
-import { UnsavedPinsFlag } from "../components/versioning/UnsavedPinsFlag";
+import { DiscardUnsavedButton, UnsavedChangesChip, UnsavedChangesPanel } from "../components/versioning/UnsavedPinsFlag";
 import { TasksButton } from "../components/tasks/TasksButton";
 import { MilestonesButton } from "../components/status/MilestonesButton";
 import { PlatformStatusControls } from "../components/platform/PlatformStatusControls";
@@ -50,6 +50,9 @@ export function PlatformBuilderPage() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [pinning, setPinning] = useState(false);
+  // Changes not in a saved version: checked again whenever the pins, versions or its exported fields change.
+  const [showUnsaved, setShowUnsaved] = useState(false);
+  const unsavedSignature = `${(links ?? []).map((l) => `${l.emitter_id}:${l.emitter_version_id}`).sort().join(",")}|${versions?.length ?? 0}|${platform?.hostility}|${platform?.base}|${platform?.speed_min}|${platform?.speed_max}|${platform?.speed_unit}`;
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editHostility, setEditHostility] = useState<Hostility>("UNKNOWN");
@@ -141,6 +144,8 @@ export function PlatformBuilderPage() {
         title={platform.name}
         actions={
           <>
+            <UnsavedChangesChip kind="platform" id={platform.id} signature={unsavedSignature} showing={showUnsaved} onToggle={() => setShowUnsaved((v) => !v)} />
+            <DiscardUnsavedButton kind="platform" id={platform.id} signature={unsavedSignature} />
             <SaveVersionButton
               noun="Platform"
               save={(summary) => commitVersion.mutateAsync(summary)}
@@ -186,11 +191,6 @@ export function PlatformBuilderPage() {
               speedText(platform) && <span className="speed-chip">{speedText(platform)}</span>
             )}
             <LatestVersion versions={versions} />
-            <UnsavedPinsFlag
-              kind="platform"
-              id={platform.id}
-              signature={`${(links ?? []).map((l) => `${l.emitter_id}:${l.emitter_version_id}`).sort().join(",")}|${versions?.length ?? 0}|${platform.hostility}|${platform.base}|${platform.speed_min}|${platform.speed_max}|${platform.speed_unit}`}
-            />
             <TasksButton type="platform" id={platform.id} name={platform.name} />
             <MilestonesButton type="platform" id={platform.id} status={platform.status} />
             {outdatedPins > 0 && (
@@ -208,6 +208,7 @@ export function PlatformBuilderPage() {
       >
         {platform.description && <p className="muted emitter-description">{platform.description}</p>}
       </EntityHeader>
+      {showUnsaved && <UnsavedChangesPanel kind="platform" id={platform.id} signature={unsavedSignature} />}
 
       {isEditing && (
         <Modal title="Edit details" onClose={handleCancelEdit} wide>

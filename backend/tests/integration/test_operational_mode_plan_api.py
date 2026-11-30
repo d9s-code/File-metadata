@@ -138,3 +138,42 @@ def test_a_stagger_plan_and_pw_paired_with_pri(editor_client):
         json={"ew_group_id": g["id"], "source_id": s["id"], "name_prefix": "X", "combinations": [both]},
     )
     assert r.status_code == 422
+
+
+def test_a_jittered_pri_and_how_each_value_changes(editor_client):
+    e, _g, _s = _emitter(editor_client)
+    url = f"/emitters/{e['id']}/operational-modes"
+    plan = {
+        "rf": [{"min": 9400, "max": 9500}],
+        "rf_behaviour": {"changes": "pulse", "order": "random"},
+        "pri_jittered": [
+            {"min": 990, "max": 1010, "jitter": [{"min": 2, "max": 5, "unit": "us"}, {"min": 1, "max": 2, "unit": "percent"}]},
+            {"min": 1500, "jitter": [{"min": 3, "unit": "us"}], "check": False, "note": "seen once"},
+        ],
+        "pri_behaviour": {"changes": "group", "order": "sequence"},
+        "pw": [{"min": 1}, {"min": 2}],
+        "pw_behaviour": {"changes": "group"},
+    }
+    op = editor_client.post(url, json={"name": "SEARCH", "plan": plan}).json()
+    got = op["plan"]
+    assert got["pri_jittered"][0]["jitter"][1] == {"min": 1, "max": 2, "unit": "percent"}
+    assert got["pri_jittered"][1]["check"] is False and got["pri_jittered"][0]["check"] is True
+    assert got["pw_behaviour"] == {"changes": "group", "order": "random"}
+    bad = [
+        {"pri": [{"min": 100}], "pri_jittered": plan["pri_jittered"]},  # values and jittered
+        {"pri_jittered": [{"min": 100, "jitter": []}]},  # no jitter range
+        {"pri_jittered": [{"min": 100, "jitter": [{"min": 5, "max": 2}]}]},
+        {"pri_jittered": [{"min": 100, "jitter": [{"min": 50, "max": 120, "unit": "percent"}]}]},
+        {"pri": [{"min": 100}, {"min": 120}], "pri_dwell_switch": True, "pri_behaviour": {"changes": "pulse"}},
+        {"rf": [{"min": 9400}], "rf_behaviour": {"changes": "scan"}},
+    ]
+    for p in bad:
+        assert editor_client.patch(f"{url}/{op['id']}", json={"plan": p}).status_code == 422, p
+    # In the version's changes, in words.
+    editor_client.post(f"/emitters/{e['id']}/versions", json={"change_summary": "v1"})
+    editor_client.patch(f"{url}/{op['id']}", json={"plan": {**plan, "rf_behaviour": None}})
+    v2 = editor_client.post(f"/emitters/{e['id']}/versions", json={"change_summary": "v2"}).json()
+    diff = editor_client.get(f"/emitters/{e['id']}/versions/{v2['version_number']}/diff").json()["entries"]
+    [d] = [d for d in diff if d["label"] == "Plan"]
+    assert "RF 9400–9500 MHz — pulse to pulse, at random" in d["old_value"]
+    assert "PRI (jittered) 990–1010 µs, jitter 2–5 µs, 1–2 % | 1500 µs, jitter 3 µs (not checked) — group to group, in sequence" in d["new_value"]

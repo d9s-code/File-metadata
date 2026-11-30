@@ -215,6 +215,11 @@ export const mdfPlanApi = {
     }),
   summaryDocxUrl: (mdfId: string, from?: SummaryFrom, to?: number | null) =>
     `${API_BASE_URL}/mdfs/${mdfId}/summary.docx${range(from, to)}`,
+  /** Back to the latest saved version: the changes not saved, undone. */
+  discard: (kind: "platform" | "mdf", id: string) =>
+    api.post<{ back_to_version: number; discarded: string[]; not_put_back: string[] }>(
+      `/${kind === "mdf" ? "mdfs" : "platforms"}/${id}/discard`,
+    ),
   unsaved: (kind: "platform" | "mdf", id: string) =>
     api.get<UnsavedPins>(`/${kind === "mdf" ? "mdfs" : "platforms"}/${id}/unsaved`),
 };

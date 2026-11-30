@@ -16,7 +16,8 @@
  * - A Mode with a scan period illuminates the Platform once each scan, for
  *   its scan's illumination time (worked out from its pattern — see
  *   scans/scanPatterns), else its Emitter's, else (beamwidth ÷ 360°) of the
- *   scan; one without a scan period (or a tracking scan), all the time. The
+ *   scan — its own beamwidth: its scan's, else its Emitter's narrowest, and
+ *   only without either the planner's default; one without a scan period (or a tracking scan), all the time. The
  *   scan period is its scan's revisit (its own scan, else its operational
  *   mode's), else its EW Group's overall range.
  * - The receiver repeats the cycle; the radar's scan starts at any moment.
@@ -59,6 +60,10 @@ export interface PlannerMode {
   groupScanS?: [number, number] | null;
   /** Its Emitter's illumination time, ms, where set (else worked out from the beamwidth). */
   illuminationTimeMs?: number | null;
+  /** Its own beamwidth (azimuth, °): its scan's, else its Emitter's (the narrowest of its scans');
+   * none: the planner's default. */
+  beamwidthDeg?: number | null;
+  beamFrom?: "scan" | "emitter" | null;
   /** The radar's operational mode it's transmitted in. */
   operationalMode?: string | null;
   /** Its scan's illumination time, ms (ahead of the Emitter's). */
@@ -392,6 +397,12 @@ function reach(m: PlannerMode, dwells: PlannerDwell[], bw: number) {
   return { segs: [{ covering: [...share.keys()], width: 1 }], share, coverage, spread: true };
 }
 
+/** The beamwidth a Mode's illumination is worked out with: its own (its scan's
+ * or its Emitter's), else the planner's default. */
+export function beamOf(m: PlannerMode, s: PlannerSettings): number {
+  return m.beamwidthDeg != null && m.beamwidthDeg > 0 ? m.beamwidthDeg : s.beamwidthDeg;
+}
+
 /** One Mode against the dwells. */
 export function planMode(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerSettings): ModePlan {
   const starts: number[] = [];
@@ -419,7 +430,7 @@ export function planMode(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: 
   const fromScan = set(m.scanIlluminationMs);
   const own = fromScan ?? set(m.illuminationTimeMs);
   // Never longer than the scan itself.
-  const illuminationOf = (T: number) => Math.min(T, own ?? (T * s.beamwidthDeg) / 360);
+  const illuminationOf = (T: number) => Math.min(T, own ?? (T * beamOf(m, s)) / 360);
   const recommendedMs = covering.length || coverage === 0 ? wholeCollects(need, s.within === "collect" ? 0 : collect) : null;
 
   // Worst over the scan periods it may have; each scored over its RF parts.
@@ -543,7 +554,7 @@ export function modeTimeline(m: PlannerMode, dwells: PlannerDwell[], bw: number,
   const T = ps ? ps[Math.floor(ps.length / 2)] : null;
   const set = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
   const own = set(m.scanIlluminationMs) ?? set(m.illuminationTimeMs);
-  const illumination = T == null ? null : Math.min(T, own ?? (T * s.beamwidthDeg) / 360);
+  const illumination = T == null ? null : Math.min(T, own ?? (T * beamOf(m, s)) / 360);
   const looks = m.looks && m.looks.count > 1 ? m.looks : { count: 1, spacingMs: 0 };
   const onOffMs: [number, number] | null = m.onOffS && m.onOffS[0] > 0 && m.onOffS[1] > 0 ? [m.onOffS[0] * 1000, m.onOffS[1] * 1000] : null;
   const light: Lighting = { illumination, periodMs: T, looks };

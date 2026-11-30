@@ -102,6 +102,8 @@ function OperationalModeDialog({
   const [scanId, setScanId] = useState(initial?.scan_id ?? "");
   const [emission, setEmission] = useState(() => emissionDraftFrom(initial?.emission));
   const emissionBad = emissionProblem(emission);
+  // Folded unless there's something in it: the timeline, on/off periods, description.
+  const [hasEmission] = useState(() => !!(initial?.emission?.timeline?.length || initial?.emission?.on_s != null || initial?.description));
   const [description, setDescription] = useState(initial?.description ?? "");
   const [error, setError] = useState<string | null>(null);
   // Not under itself or one of its own.
@@ -136,7 +138,8 @@ function OperationalModeDialog({
 
   return (
     <Modal title={initial ? `Edit ${initial.name}` : "Add operational mode"} onClose={onClose} wide>
-      <form className="edit-fields" onSubmit={submit}>
+      <form className="edit-fields op-mode-form" onSubmit={submit}>
+        <div className="op-mode-form-top">
         <label>
           Name
           <input value={name} placeholder="e.g. TRACK, or Track 1" onChange={(e) => setName(e.target.value)} autoFocus />
@@ -172,6 +175,11 @@ function OperationalModeDialog({
             {scanId && scans.find((x) => x.id === scanId) ? ` ${scanLine(scans.find((x) => x.id === scanId)!)}.` : ""}
           </span>
         </label>
+        </div>
+        <PlanEditor draft={plan} onChange={setPlan} inherited={parentNode ? effectivePlan(parentNode, byIdAll) : null} />
+        {planBad && <p className="line-row-problem">{planBad}</p>}
+        <details className="op-mode-more" open={hasEmission || !!emissionBad}>
+          <summary>Timeline, on/off periods and description</summary>
         <EmissionEditor
           draft={emission}
           onChange={setEmission}
@@ -179,13 +187,12 @@ function OperationalModeDialog({
           preferred={new Set(initial ? (flatten(nodes).find((x) => x.op.id === initial.id)?.allModes ?? []).map((m) => m.id) : [])}
           inheritedOnOff={inheritedOnOff(parentNode, byIdAll)}
         />
-        {emissionBad && <p className="line-row-problem">{emissionBad}</p>}
+          {emissionBad && <p className="line-row-problem">{emissionBad}</p>}
         <label>
           Description
           <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
-        <PlanEditor draft={plan} onChange={setPlan} inherited={parentNode ? effectivePlan(parentNode, byIdAll) : null} />
-        {planBad && <p className="line-row-problem">{planBad}</p>}
+        </details>
         {error && <p className="error-text">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="button secondary" onClick={onClose}>
@@ -477,7 +484,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
     const cov = coverage.get(node.op.id);
     // What it takes from above: a parameter it plans none of (PW paired with PRI comes with the PRI).
     const plansOwn = (k: (typeof PLAN_PARAMS)[number]) =>
-      k === "pri" ? !!(own?.pri?.length || own?.pri_stagger?.length) : k === "pw" ? !!(own?.pw?.length || own?.pri_pw_paired) : !!own?.[k]?.length;
+      k === "pri" ? !!(own?.pri?.length || own?.pri_stagger?.length || own?.pri_jittered?.length) : k === "pw" ? !!(own?.pw?.length || own?.pri_pw_paired) : !!own?.[k]?.length;
     const inherited = PLAN_PARAMS.filter((k) => !plansOwn(k) && cov?.plan.from[k]);
     if (!cov) {
       const eff = effectivePlan(node, byId);
@@ -491,10 +498,10 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
           {cov.chips.map((c) => (
             <span
               key={c.key}
-              className={c.covered ? "op-param op-planned covered" : "op-param op-planned uncovered"}
-              title={`${c.covered ? "A Mode under it covers it" : "No Mode under it covers it"}${c.note ? ` — ${c.note}` : ""}`}
+              className={c.checked === false ? "op-param op-planned unchecked" : c.covered ? "op-param op-planned covered" : "op-param op-planned uncovered"}
+              title={`${c.checked === false ? "Not checked against the Modes" : c.covered ? "A Mode under it covers it" : "No Mode under it covers it"}${c.note ? ` — ${c.note}` : ""}`}
             >
-              <span className="op-param-label">{c.label}</span> {c.text} {c.covered ? "✓" : "⚠"}
+              <span className="op-param-label">{c.label}</span> {c.text} {c.checked === false ? "(not checked)" : c.covered ? "✓" : "⚠"}
               {c.note ? " ✎" : ""}
             </span>
           ))}

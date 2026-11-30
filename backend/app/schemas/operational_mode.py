@@ -53,6 +53,50 @@ class PlannedStagger(BaseModel):
         return self
 
 
+class PlannedJitter(BaseModel):
+    """One jitter range of a jittered PRI: a single value or a min–max, in µs
+    or as a percent of the PRI."""
+
+    min: float = Field(ge=0)
+    max: float | None = Field(default=None, ge=0)
+    unit: Literal["us", "percent"] = "us"
+
+    @model_validator(mode="after")
+    def check(self) -> "PlannedJitter":
+        if self.max is not None and self.max < self.min:
+            raise ValueError(f"A jitter range's max ({self.max:g}) is below its min ({self.min:g})")
+        if self.unit == "percent" and (self.max if self.max is not None else self.min) > 100:
+            raise ValueError("A jitter in percent is 100 % or less")
+        return self
+
+
+class PlannedJitteredPri(BaseModel):
+    """A jittered PRI: the PRI's range as seen (min–max, µs) and one or more
+    jitter ranges (µs or %) — defined on its own terms, not as a Mode's
+    nominal-plus-jitter. `check`: whether it's checked against the Modes
+    (off: shown, but never counted as uncovered)."""
+
+    min: float = Field(gt=0)
+    max: float | None = Field(default=None, gt=0)
+    jitter: list[PlannedJitter] = Field(min_length=1, max_length=MAX_PLANNED_VALUES)
+    check: bool = True
+    note: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def check_range(self) -> "PlannedJitteredPri":
+        if self.max is not None and self.max < self.min:
+            raise ValueError(f"A jittered PRI's max ({self.max:g}) is below its min ({self.min:g})")
+        return self
+
+
+class PlannedBehaviour(BaseModel):
+    """How a parameter's value changes: pulse to pulse, or pulse group to
+    pulse group — in sequence or at random."""
+
+    changes: Literal["pulse", "group"]
+    order: Literal["sequence", "random"] = "random"
+
+
 class OperationalModePlan(BaseModel):
     """The values planned for an operational mode, for analysis: several RF,
     PRI and PW values each. An empty list: none planned here — the one above
@@ -67,11 +111,23 @@ class OperationalModePlan(BaseModel):
     # stagger a PW per step — and no PW is planned on its own.
     pri_pw_paired: bool = False
     pw: list[PlannedValue] = Field(default_factory=list, max_length=MAX_PLANNED_VALUES)
+    # PRI as jittered PRIs instead: each its range and jitter ranges.
+    pri_jittered: list[PlannedJitteredPri] = Field(default_factory=list, max_length=MAX_PLANNED_VALUES)
+    # How each changes, pulse to pulse or group to group (None: not said).
+    rf_behaviour: PlannedBehaviour | None = None
+    pri_behaviour: PlannedBehaviour | None = None
+    pw_behaviour: PlannedBehaviour | None = None
 
     @model_validator(mode="after")
     def check(self) -> "OperationalModePlan":
-        if self.pri and self.pri_stagger:
-            raise ValueError("A PRI is planned as values or as staggers, not both")
+        if sum(1 for x in (self.pri, self.pri_stagger, self.pri_jittered) if x) > 1:
+            raise ValueError("A PRI is planned as values, staggers or jittered PRIs — one of them")
+        if self.pri_jittered and (self.pri_dwell_switch or self.pri_pw_paired):
+            raise ValueError("A jittered PRI isn't a dwell & switch, and doesn't carry its PW")
+        if self.pri_behaviour and self.pri_dwell_switch:
+            raise ValueError("A dwell & switch PRI changes by its dwells — no other behaviour")
+        if self.pw_behaviour and self.pri_pw_paired:
+            raise ValueError("Paired with PRI, PW changes as its PRI does")
         if self.pri_stagger and self.pri_dwell_switch:
             raise ValueError("A stagger isn't a dwell & switch")
         if self.pri_pw_paired:
@@ -96,7 +152,7 @@ class OperationalModePlan(BaseModel):
     def stored(self) -> dict | None:
         """As kept: None when nothing is planned."""
         data = self.model_dump(exclude_none=True)
-        return data if (self.rf or self.pri or self.pri_stagger or self.pw) else None
+        return data if (self.rf or self.pri or self.pri_stagger or self.pri_jittered or self.pw) else None
 
 
 class EmissionItem(BaseModel):

@@ -186,6 +186,8 @@ export interface EmitterCoverage {
   version_number: number;
   /** For the dwell planner: how long its beam lights up a Platform each scan, ms, where set. */
   illumination_time_ms?: number | null;
+  /** Its beamwidth (azimuth, °): the narrowest of its scans', where any has one. */
+  beam_az_deg?: number | null;
   modes: CoverageMode[];
   /** On an MDF's coverage: the Emitter's status now and its latest saved version. */
   status?: string | null;

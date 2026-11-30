@@ -296,14 +296,30 @@ def plan_text(plan: dict | None) -> str | None:
             text += f" (frame ±{_num(st['frame_time_delta_us'])})"
         return text
 
+    def span(lo, hi) -> str:
+        return _num(lo) if hi is None or hi == lo else f"{_num(lo)}–{_num(hi)}"
+
+    def jittered(j: dict) -> str:
+        jit = ", ".join(f"{span(x.get('min'), x.get('max'))} {'%' if x.get('unit') == 'percent' else 'µs'}" for x in j.get("jitter", []))
+        return f"{span(j.get('min'), j.get('max'))} µs, jitter {jit}" + ("" if j.get("check", True) else " (not checked)")
+
+    def behaviour(b: dict | None) -> str:
+        if not b:
+            return ""
+        how = "pulse to pulse" if b.get("changes") == "pulse" else "group to group"
+        return f" — {how}, {'in sequence' if b.get('order') == 'sequence' else 'at random'}"
+
     parts = []
     for key, label, unit in (("rf", "RF", "MHz"), ("pri", "PRI", "µs"), ("pw", "PW", "µs")):
         values = plan.get(key) or []
+        how = behaviour(plan.get(f"{key}_behaviour"))
         if values:
             name = f"{label} (dwell & switch)" if key == "pri" and plan.get("pri_dwell_switch") else label
-            parts.append(f"{name} " + " / ".join(value(v, unit) for v in values))
+            parts.append(f"{name} " + " / ".join(value(v, unit) for v in values) + how)
         if key == "pri" and plan.get("pri_stagger"):
-            parts.append("PRI (stagger) " + " | ".join(stagger(st) for st in plan["pri_stagger"]))
+            parts.append("PRI (stagger) " + " | ".join(stagger(st) for st in plan["pri_stagger"]) + how)
+        if key == "pri" and plan.get("pri_jittered"):
+            parts.append("PRI (jittered) " + " | ".join(jittered(j) for j in plan["pri_jittered"]) + how)
     return "; ".join(parts) or None
 
 # dsl_text deliberately excluded — it's a rendered cache of these other

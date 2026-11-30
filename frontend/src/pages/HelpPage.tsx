@@ -761,7 +761,11 @@ export function HelpPage() {
               Each operational mode can carry a <strong>plan</strong> (under Edit…): several RF, PRI and PW values with
               notes — a PRI can be a <strong>dwell &amp; switch</strong> (each PRI with its dwell in pulses or ms) or{" "}
               <strong>staggers</strong> (steps in order), and <strong>PW goes with each PRI</strong> pairs a PW with each PRI
-              or stagger step when they change pulse to pulse. A stagger Mode starting from another step covers a planned
+              or stagger step when they change pulse to pulse. A PRI can also be <strong>jittered</strong>: its range and one
+              or more jitter ranges, in µs or % of the PRI — with <strong>Check against the Modes</strong> to leave it out of
+              the check, since a Mode&apos;s nominal PRI and jitter can be set out many ways. RF, PRI and PW can each say
+              how they <strong>change</strong>: pulse to pulse or group to group, in sequence or at random. In the form,
+              RF · PRI · PW come first; a long form scrolls with Save always in reach. A stagger Mode starting from another step covers a planned
               stagger only with its PRI range matching on. The plan
               doesn&apos;t change the Modes; it&apos;s checked against them: each planned value is ✓ when a Mode under it
               covers it and ⚠ when none does, and every combination of values is listed with the Mode that covers it.{" "}
@@ -1248,9 +1252,9 @@ export function HelpPage() {
           <p>
             <strong>Pins not saved.</strong> Pinning or repinning on an MDF or a Platform is kept straight away,
             but only <strong>Save version</strong> puts it in a version, which is what gets exported and what an
-            MDF pins. Until you save, a Platform&apos;s header says <strong>● Pins not saved</strong>, and an
-            MDF&apos;s shows an amber <strong>● Not saved · Changes ▾</strong> beside Save version, as an Emitter
-            shows its edits. Click it to see what changed. From <strong>Released</strong> onwards, an MDF&apos;s pins aren&apos;t flagged as outdated
+            MDF pins. Until you save, the header shows an amber <strong>● Not saved · Changes ▾</strong> beside Save
+            version, as an Emitter shows its edits — click it to see what changed — and <strong>Discard</strong> puts it
+            back as the last saved version had it. From <strong>Released</strong> onwards, an MDF&apos;s pins aren&apos;t flagged as outdated
             any more, since they stay as they went out.
           </p>
           <p>

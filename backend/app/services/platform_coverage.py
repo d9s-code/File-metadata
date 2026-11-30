@@ -254,6 +254,10 @@ def emitter_coverage(snapshot: dict, *, emitter_id, emitter_name: str, designati
         "version_number": version_number,
         # For the dwell planner: how long its beam lights up a Platform (ms), if set.
         "illumination_time_ms": snapshot.get("illumination_time_ms"),
+        # Its beamwidth (azimuth, °): the narrowest of its scans' — for a Mode whose own scan has none.
+        "beam_az_deg": min(
+            (float(x["beam_az_deg"]) for x in snapshot.get("scans", []) if x.get("beam_az_deg")), default=None
+        ),
         "modes": modes,
     }
 

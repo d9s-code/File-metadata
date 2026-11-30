@@ -26,7 +26,7 @@ import { useAttachments } from "../state/hooks/useAttachments";
 import { FilesPanel } from "../components/files/FilesPanel";
 import { MdfEmittersTable, useMdfCoverage } from "../components/mdf/MdfEmittersTable";
 import { downloadMdfReport } from "../components/mdf/mdfReport";
-import { UnsavedChangesChip, UnsavedChangesPanel } from "../components/versioning/UnsavedPinsFlag";
+import { DiscardUnsavedButton, UnsavedChangesChip, UnsavedChangesPanel } from "../components/versioning/UnsavedPinsFlag";
 import { MdfPlanChips, MdfPlanPanel } from "../components/mdf/MdfPlanPanel";
 import { MdfDwellsPanel } from "../components/mdf/MdfDwellsPanel";
 import { MdfImportCheckPanel } from "../components/mdf/MdfImportCheckPanel";
@@ -187,6 +187,7 @@ export function MdfBuilderPage() {
               </button>
             )}
             <UnsavedChangesChip kind="mdf" id={mdf.id} signature={unsavedSignature} showing={showUnsaved} onToggle={() => setShowUnsaved((v) => !v)} />
+            <DiscardUnsavedButton kind="mdf" id={mdf.id} signature={unsavedSignature} />
             <SaveVersionButton
               noun="MDF"
               save={(summary) => commitVersion.mutateAsync(summary)}

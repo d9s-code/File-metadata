@@ -1095,3 +1095,57 @@ test("Progress note: goals, the log and Emitter progress; as slides saved as PNG
   await page.evaluate(() => localStorage.removeItem("mdf-summary-layout"));
   await removeEmitter(page, e.id);
 });
+
+test("Operational mode: a jittered PRI (µs and %), not checked against the Modes; how RF changes; the long form scrolls with Save in reach. Discard on an MDF", async ({ page }) => {
+  const n = Date.now();
+  const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E Jitter ${n}` });
+  await api(page, "POST", `/emitters/${e.id}/operational-modes`, { name: "SEARCH" });
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.goto(`/emitters/${e.id}?tab=operational`);
+  const start = page.getByRole("button", { name: /Start editing/ });
+  if (await start.isVisible()) await start.click();
+  const card = page.getByRole("region", { name: "Operational modes" });
+  await card.getByRole("button", { name: "Actions for SEARCH", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Edit/ }).click();
+  const edit = page.getByRole("dialog");
+  await edit.getByRole("button", { name: "+ RF value" }).click();
+  await edit.getByLabel("RF 1 min").fill("9400");
+  await edit.getByLabel("RF 1 max").fill("9500");
+  await edit.getByLabel("RF changes").selectOption("pulse");
+  await edit.getByLabel("PRI as").selectOption("jittered");
+  await edit.getByRole("button", { name: "+ jittered PRI" }).click();
+  await edit.getByLabel("Jittered PRI 1 min").fill("990");
+  await edit.getByLabel("Jittered PRI 1 max").fill("1010");
+  await edit.getByLabel("Jittered PRI 1 jitter 1 min").fill("2");
+  await edit.getByLabel("Jittered PRI 1 jitter 1 max").fill("5");
+  await edit.getByRole("button", { name: "+ jitter range" }).click();
+  await edit.getByLabel("Jittered PRI 1 jitter 2 min").fill("1");
+  await edit.getByLabel("Jittered PRI 1 jitter 2 unit").selectOption("percent");
+  await edit.getByLabel("Check against the Modes").uncheck();
+  for (const i of [1, 2, 3, 4]) {
+    await edit.getByRole("button", { name: "+ PW value" }).click();
+    await edit.getByLabel(`PW ${i} min`).fill(String(i));
+  }
+  // Taller than the window: it scrolls inside, and Save stays in view.
+  expect(await edit.evaluate((d) => d.scrollHeight > d.clientHeight)).toBe(true);
+  await expect(edit.getByRole("button", { name: "Save", exact: true })).toBeInViewport();
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect(card).toContainText("PRI jittered 990–1010 µs, jitter 2–5 µs / 1 %");
+  await expect(card).toContainText("(not checked)");
+  await expect(card).toContainText("RF 9400–9500 MHz · pulse to pulse, at random");
+
+  // Discard on an MDF: a pin not saved, put back.
+  const p = await api<{ id: string }>(page, "POST", "/platforms", { name: `E2E Discard Ship ${n}` });
+  const pv = await api<{ id: string }>(page, "POST", `/platforms/${p.id}/versions`, { change_summary: "v1" });
+  const mdf = await api<{ id: string }>(page, "POST", "/mdfs", { name: `E2E Discard MDF ${n}` });
+  await api(page, "POST", `/mdfs/${mdf.id}/versions`, { change_summary: "v1" });
+  await api(page, "POST", `/mdfs/${mdf.id}/links`, { platform_id: p.id, platform_version_id: pv.id });
+  await page.goto(`/mdfs/${mdf.id}`);
+  await expect(page.getByRole("button", { name: /Not saved · 1 change since v1/ })).toBeVisible();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByRole("button", { name: /Not saved/ })).toBeHidden();
+  expect(await api<unknown[]>(page, "GET", `/mdfs/${mdf.id}/links`)).toEqual([]);
+  await removeEmitter(page, e.id);
+});
