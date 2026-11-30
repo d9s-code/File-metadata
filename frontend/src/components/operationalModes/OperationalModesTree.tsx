@@ -103,7 +103,8 @@ function OperationalModeDialog({
   const [emission, setEmission] = useState(() => emissionDraftFrom(initial?.emission));
   const emissionBad = emissionProblem(emission);
   // Folded unless there's something in it: the timeline, on/off periods, description.
-  const [hasEmission] = useState(() => !!(initial?.emission?.timeline?.length || initial?.emission?.on_s != null || initial?.description));
+  // Open or folded as the user leaves it (open to start with something in it, and while it has a mistake).
+  const [moreOpen, setMoreOpen] = useState(() => !!(initial?.emission?.timeline?.length || initial?.emission?.on_s != null || initial?.description));
   const [description, setDescription] = useState(initial?.description ?? "");
   const [error, setError] = useState<string | null>(null);
   // Not under itself or one of its own.
@@ -178,7 +179,7 @@ function OperationalModeDialog({
         </div>
         <PlanEditor draft={plan} onChange={setPlan} inherited={parentNode ? effectivePlan(parentNode, byIdAll) : null} />
         {planBad && <p className="line-row-problem">{planBad}</p>}
-        <details className="op-mode-more" open={hasEmission || !!emissionBad}>
+        <details className="op-mode-more" open={moreOpen || !!emissionBad} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
           <summary>Timeline, on/off periods and description</summary>
         <EmissionEditor
           draft={emission}

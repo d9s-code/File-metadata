@@ -862,6 +862,8 @@ test("Pulse groups and timelines: a Mode in groups drawn, an operational mode's 
   await card.getByRole("button", { name: "+ Add operational mode" }).click();
   const add = page.getByRole("dialog");
   await add.getByLabel("Name").fill("TRACK");
+  // The timeline sits folded under RF · PRI · PW.
+  await add.getByText("Timeline, on/off periods and description").click();
   await add.getByRole("button", { name: "+ Pulse group" }).click();
   await add.getByLabel("Step 1 Mode").selectOption({ label: "PRF A" });
   await add.getByLabel("Step 1 pulses").fill("8");
