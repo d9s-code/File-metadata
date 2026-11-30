@@ -190,7 +190,9 @@ class ModeCreate(BaseModel):
     # One of its Emitter's scans, ahead of its operational mode's.
     scan_id: UUID | None = None
     # One of its Emitter's operational modes — the one it's transmitted in.
+    # operational_mode_ids, when given, wins: several, in order.
     operational_mode_id: UUID | None = None
+    operational_mode_ids: list[UUID] | None = Field(default=None, max_length=64)
     group_pulses: GroupPulses | None = None
     group_off_ms: GroupOffMs | None = None
     # How its signal behaves beyond its ranges — analysis only, never exported.
@@ -314,8 +316,9 @@ class ModeUpdate(BaseModel):
     confirmation_quantity: ConfirmationQuantity | None = None
     # Null: its operational mode's scan.
     scan_id: UUID | None = None
-    # Null unlinks it.
+    # Null unlinks it. operational_mode_ids replaces all of them (empty: in none).
     operational_mode_id: UUID | None = None
+    operational_mode_ids: list[UUID] | None = Field(default=None, max_length=64)
     # Both together, or both null: sent continuously (checked against each other on save).
     group_pulses: GroupPulses | None = None
     group_off_ms: GroupOffMs | None = None
@@ -382,8 +385,14 @@ class BatchModeFieldEdit(BaseModel):
     pw_max_shift: float | None = None
     pri_min_shift: float | None = None
     pri_max_shift: float | None = None
-    # Links the selected Modes to one of the Emitter's operational modes (null: to none).
+    # Links the selected Modes to one of the Emitter's operational modes, in
+    # place of the ones they're in (null: to none) — or to several
+    # (operational_mode_ids). add_ / remove_operational_mode_id adds one to
+    # (or takes one off) each, keeping the others.
     operational_mode_id: UUID | None = None
+    operational_mode_ids: list[UUID] | None = Field(default=None, max_length=64)
+    add_operational_mode_id: UUID | None = None
+    remove_operational_mode_id: UUID | None = None
     # Gives the selected Modes one of the Emitter's scans (null: their operational mode's).
     scan_id: UUID | None = None
 
@@ -595,7 +604,9 @@ class ModeOut(BaseModel):
     confirmation_quality: int
     confirmation_quantity: int
     scan_id: UUID | None = None
+    # Its operational modes, in order; operational_mode_id is the first.
     operational_mode_id: UUID | None = None
+    operational_mode_ids: list[UUID] = Field(default_factory=list)
     group_pulses: int | None = None
     group_off_ms: float | None = None
     signal: dict | None = None

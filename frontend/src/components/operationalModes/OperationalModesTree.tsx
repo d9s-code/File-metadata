@@ -8,6 +8,7 @@ import { useConfirmDialog } from "../common/ConfirmDialog";
 import { ApiRequestError } from "../../api/client";
 import type { OperationalMode } from "../../api/operationalModes";
 import type { Mode } from "../../types/domain";
+import type { BatchModeFieldEdit } from "../../api/modes";
 import { useEmitter } from "../../state/hooks/useEmitters";
 import { useEmitterCheckoutState } from "../../state/hooks/useEmitterCheckout";
 import { useBatchEditModes, useEmitterModes } from "../../state/hooks/useModes";
@@ -24,7 +25,9 @@ import { PlanComments, commentCounts } from "./PlanComments";
 import { SetOnModesDialog } from "./SetOnModesDialog";
 import { PLAN_LABEL, PLAN_PARAMS, effectivePlan, planCoverage, comboText, type PlanCoverage } from "./planCoverage";
 import { useModeDefaults } from "../../state/hooks/useDwells";
-import { PARAMS, PARAM_LABEL, below, buildTree, flatten, ownParams, type ParamKey, type TreeNode } from "./opTree";
+import { opsOf, scansOf } from "./links";
+import { ChipsPicker } from "../common/ChipsPicker";
+import { PARAMS, PARAM_LABEL, alsoIn, below, buildTree, flatten, ownParams, type ParamKey, type TreeNode } from "./opTree";
 import type { EmitterScan } from "../../api/scans";
 import { useScans } from "../../state/hooks/useScans";
 import { patternName, scanTiming, spreadText } from "../scans/scanPatterns";
@@ -34,6 +37,8 @@ import type { Emission } from "../../api/operationalModes";
 const VIEW_KEY = "operational-modes-view";
 /** What a dragged Mode carries. */
 const MODE_DRAG = "application/x-mode-id";
+/** The operational mode a Mode is dragged out of (it can be in several: only that one is left). */
+const MODE_FROM = "application/x-mode-from";
 
 /** The on/off periods one takes from above it: the nearest with some. */
 function inheritedOnOff(node: TreeNode | undefined, byId: Map<string, TreeNode>): { onS: number; offS: number; from: string } | null {
@@ -99,7 +104,7 @@ function OperationalModeDialog({
   const update = useUpdateOperationalMode(emitterId);
   const [name, setName] = useState(initial?.name ?? "");
   const [parent, setParent] = useState(initial?.parent_id ?? parentId ?? "");
-  const [scanId, setScanId] = useState(initial?.scan_id ?? "");
+  const [scanIds, setScanIds] = useState<string[]>(() => (initial ? scansOf(initial) : []));
   const [emission, setEmission] = useState(() => emissionDraftFrom(initial?.emission));
   const emissionBad = emissionProblem(emission);
   // Folded unless there's something in it: the timeline, on/off periods, description.
@@ -123,7 +128,7 @@ function OperationalModeDialog({
     const input = {
       name: name.trim(),
       parent_id: parent || null,
-      scan_id: scanId || null,
+      scan_ids: scanIds,
       emission: emissionPayload(emission),
       description: description.trim() || null,
       plan: draftPlan(plan),
@@ -159,21 +164,22 @@ function OperationalModeDialog({
         </label>
         <label>
           Scan
-          <select value={scanId} onChange={(e) => setScanId(e.target.value)}>
-            <option value="">
-              {parentNode?.scanId ? `— From ${parentNode.scanFrom}: ${scans.find((x) => x.id === parentNode.scanId)?.name} —` : "— None —"}
-            </option>
-            {scans.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name} ({patternName(x.pattern)})
-              </option>
-            ))}
-          </select>
+          <ChipsPicker
+            noun="scan"
+            value={scanIds}
+            onChange={setScanIds}
+            emptyText={
+              parentNode?.scanIds.length
+                ? `— From ${parentNode.scanFrom}: ${parentNode.scanIds.map((id) => scans.find((x) => x.id === id)?.name).join(" / ")} —`
+                : "— None —"
+            }
+            options={scans.map((x) => ({ id: x.id, label: `${x.name} (${patternName(x.pattern)})`, chip: x.name }))}
+          />
           <span className="hint-text">
             {scans.length
-              ? "How the antenna moves in this mode — the ones under it and its Modes take it (a Mode can have its own). Its illumination time and revisit go to the dwell planner."
+              ? "How the antenna moves in this mode — one or several; the ones under it and its Modes take them (a Mode can have its own). Several: the dwell planner plays each Mode against each and counts the worst."
               : "Add the radar's scans in the Scans card above first."}
-            {scanId && scans.find((x) => x.id === scanId) ? ` ${scanLine(scans.find((x) => x.id === scanId)!)}.` : ""}
+            {scanIds.length === 1 && scans.find((x) => x.id === scanIds[0]) ? ` ${scanLine(scans.find((x) => x.id === scanIds[0])!)}.` : ""}
           </span>
         </label>
         </div>
@@ -305,18 +311,48 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
     await order.mutateAsync({ parentId: byId.has(node.op.parent_id ?? "") ? node.op.parent_id : null, ids });
   }
 
-  /** A Mode dragged into a container (or out of all of them: "none"). */
-  async function dropMode(modeId: string, target: string) {
+  /** A Mode dragged out of one container (`from`; "none": out of none) into
+   * another (or out of all of them: "none") — the others it's in stay. */
+  async function dropMode(modeId: string, from: string, target: string) {
     setDropOn(null);
     setMoveError(null);
     const m = (modes ?? []).find((x) => x.id === modeId);
-    if (!m || (m.operational_mode_id ?? "none") === target) return;
+    if (!m || from === target) return;
+    const now = opsOf(m);
+    const next = target === "none" ? [] : [...new Set([...now.filter((id) => id !== from), target])];
+    if (next.length === now.length && next.every((id, i) => id === now[i])) return;
     try {
-      await batch.mutateAsync({ mode_ids: [modeId], fields: { operational_mode_id: target === "none" ? null : target } });
+      await batch.mutateAsync({ mode_ids: [modeId], fields: { operational_mode_ids: next } });
     } catch (err) {
       setMoveError(err instanceof ApiRequestError ? err.message : "Couldn't move it");
     }
   }
+
+  /** Takes a Mode out of one operational mode it's in, leaving the others. */
+  async function takeOut(m: Mode, node: TreeNode) {
+    setMoveError(null);
+    try {
+      await batch.mutateAsync({ mode_ids: [m.id], fields: { remove_operational_mode_id: node.op.id } });
+    } catch (err) {
+      setMoveError(err instanceof ApiRequestError ? err.message : "Couldn't take it out");
+    }
+  }
+
+  /** "Also in Search, TRACK › Track 2" — with × to take it out of this one. */
+  const alsoTag = (m: Mode, node: TreeNode | null) => {
+    const others = node ? alsoIn(m, node.op.id, byId) : [];
+    if (!others.length || !node) return null;
+    return (
+      <span className="op-also" title={`It's in ${others.length + 1} operational modes — the dwell planner counts the worst of their scans`}>
+        also in {others.join(", ")}
+        {canEdit && (
+          <button type="button" className="link-button" aria-label={`Take ${m.name} out of ${node.op.name}`} title={`Take it out of ${node.op.name} only`} onClick={() => void takeOut(m, node)}>
+            ×
+          </button>
+        )}
+      </span>
+    );
+  };
 
   /** Where a dragged Mode can be dropped: it, while editing. */
   const dropProps = (target: string) =>
@@ -336,7 +372,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
             e.preventDefault();
             e.stopPropagation();
             const id = e.dataTransfer.getData(MODE_DRAG);
-            if (id) void dropMode(id, target);
+            if (id) void dropMode(id, e.dataTransfer.getData(MODE_FROM) || "none", target);
           },
         }
       : {};
@@ -354,6 +390,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
         title={canEdit ? `${text || "as above"} — drag it into another operational mode` : text || "as above"}
         onDragStart={(e) => {
           e.dataTransfer.setData(MODE_DRAG, m.id);
+          e.dataTransfer.setData(MODE_FROM, node?.op.id ?? "none");
           e.dataTransfer.effectAllowed = "move";
         }}
         onDragEnd={() => setDropOn(null)}
@@ -362,6 +399,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
           {m.name}
         </Link>
         {text && <span className="op-chip-params">{text}</span>}
+        {alsoTag(m, node)}
       </div>
     );
   };
@@ -369,8 +407,9 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
   const container = (node: TreeNode): ReactNode => {
     if (onlyGaps && !gaps(node)) return null;
     const open = !collapsed.has(node.op.id);
-    const scan = node.scanId ? scanById.get(node.scanId) : undefined;
-    const own = node.op.scan_id === node.scanId;
+    const nodeScans = node.scanIds.map((id) => scanById.get(id)).filter((x) => !!x);
+    const scan = nodeScans[0];
+    const own = scansOf(node.op).length > 0;
     return (
       <div
         key={node.op.id}
@@ -395,8 +434,8 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
           </span>
           <span className="op-box-tools">
             {scan && (
-              <span className="op-box-meta" title={`${patternName(scan.pattern)}${own ? "" : ` — from ${node.scanFrom}`}`}>
-                ⟳ {scanLine(scan)}
+              <span className="op-box-meta" title={`${nodeScans.map((x) => patternName(x.pattern)).join(" / ")}${own ? "" : ` — from ${node.scanFrom}`}`}>
+                ⟳ {nodeScans.length > 1 ? nodeScans.map((x) => x.name).join(" / ") : scanLine(scan)}
                 {!own ? ` · ${node.scanFrom}` : ""}
               </span>
             )}
@@ -433,10 +472,16 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
     );
   };
 
-  async function move() {
+  /** The selected Modes moved to one (out of the others), also added to one, or taken out of one. */
+  async function move(how: "move" | "add" | "remove" = "move") {
     setMoveError(null);
+    const fields: BatchModeFieldEdit =
+      moveTo === "none" ? { operational_mode_id: null }
+      : how === "add" ? { add_operational_mode_id: moveTo }
+      : how === "remove" ? { remove_operational_mode_id: moveTo }
+      : { operational_mode_id: moveTo };
     try {
-      await batch.mutateAsync({ mode_ids: [...selected], fields: { operational_mode_id: moveTo === "none" ? null : moveTo } });
+      await batch.mutateAsync({ mode_ids: [...selected], fields });
       setSelected(new Set());
       setMoveTo("");
     } catch (err) {
@@ -453,6 +498,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
       </td>
       <td style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}>
         <Link to={`/emitters/${emitterId}?tab=modes&mode=${encodeURIComponent(m.name)}`}>{m.name}</Link>
+        {alsoTag(m, node)}
       </td>
       <td>
         <Params values={ownParams(m, node, scanOf(m))} empty={<span className="hint-text">as above</span>} />
@@ -568,8 +614,9 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
   const nodeRows = (node: TreeNode): ReactNode => {
     if (onlyGaps && !gaps(node)) return null;
     const open = !collapsed.has(node.op.id);
-    const scan = node.scanId ? scanById.get(node.scanId) : undefined;
-    const own = node.op.scan_id === node.scanId;
+    const nodeScans = node.scanIds.map((id) => scanById.get(id)).filter((x) => !!x);
+    const scan = nodeScans[0];
+    const own = scansOf(node.op).length > 0;
     return (
       <Fragment key={node.op.id}>
         <tr className={`op-node-row depth-${Math.min(node.depth, 3)}`}>
@@ -596,8 +643,8 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
           <td>{planCell(node)}</td>
           <td className="num op-own">
             {scan ? (
-              <span title={patternName(scan.pattern)}>
-                {scanLine(scan)}
+              <span title={nodeScans.map((x) => `${x.name}: ${scanLine(x)}`).join("\n")}>
+                {nodeScans.length > 1 ? nodeScans.map((x) => x.name).join(" / ") : scanLine(scan)}
                 {!own && <span className="jitter-subline">from {node.scanFrom}</span>}
               </span>
             ) : (
@@ -680,7 +727,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
             {selected.size} Mode{selected.size === 1 ? "" : "s"} selected
           </span>
           <label>
-            Move to
+            Operational mode
             <select value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
               <option value="">—</option>
               <option value="none">No operational mode</option>
@@ -692,8 +739,32 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
               ))}
             </select>
           </label>
-          <button type="button" className="button primary small" disabled={!moveTo || batch.isPending} onClick={() => void move()}>
+          <button
+            type="button"
+            className="button primary small"
+            title="Into this one, out of any others"
+            disabled={!moveTo || batch.isPending}
+            onClick={() => void move()}
+          >
             Move
+          </button>
+          <button
+            type="button"
+            className="button secondary small"
+            title="Into this one too, keeping the ones they're in"
+            disabled={!moveTo || moveTo === "none" || batch.isPending}
+            onClick={() => void move("add")}
+          >
+            Also add
+          </button>
+          <button
+            type="button"
+            className="button secondary small"
+            title="Out of this one only, keeping the others"
+            disabled={!moveTo || moveTo === "none" || batch.isPending}
+            onClick={() => void move("remove")}
+          >
+            Remove from
           </button>
           <button type="button" className="button secondary small" onClick={() => setSelected(new Set())}>
             Clear

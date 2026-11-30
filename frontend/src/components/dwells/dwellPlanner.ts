@@ -83,6 +83,9 @@ export interface PlannerMode {
   rfBehaviour?: RfBehaviour | null;
   priority: number | null;
   confirmationQuantity: number | null;
+  /** The same Mode in each other scan it can be in (it's in several operational
+   * modes, or one with several scans): played too, and the worst counts. */
+  otherScans?: PlannerMode[];
 }
 
 export interface PlannerSettings {
@@ -129,6 +132,8 @@ export interface ModePlan {
   /** Share of starting phases never caught, however long (weighted), when others are. */
   lockedOut: number;
   issue: Issue;
+  /** A Mode that can be in several scans: how it fared in each (worst first) — this plan is the worst's. */
+  scanOptions?: { scanName: string | null; scanFromOperational: string | null; issue: Issue; pWithin: number; medianMs: number }[];
 }
 
 const EPS = 1e-9;
@@ -403,8 +408,29 @@ export function beamOf(m: PlannerMode, s: PlannerSettings): number {
   return m.beamwidthDeg != null && m.beamwidthDeg > 0 ? m.beamwidthDeg : s.beamwidthDeg;
 }
 
-/** One Mode against the dwells. */
+/** Which of two plans of a Mode is worse: the bigger problem, then the less often caught in time, then the slower. */
+function worse(a: ModePlan, b: ModePlan): number {
+  return ISSUE_ORDER.indexOf(a.issue) - ISSUE_ORDER.indexOf(b.issue) || a.pWithin - b.pWithin || (b.medianMs - a.medianMs || 0);
+}
+
+/** One Mode against the dwells — in each scan it can be in, the worst counting. */
 export function planMode(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerSettings): ModePlan {
+  if (!m.otherScans?.length) return planOne(m, dwells, bw, s);
+  const { otherScans, ...first } = m;
+  const plans = [first, ...otherScans].map((x) => planOne(x, dwells, bw, s)).sort(worse);
+  return {
+    ...plans[0],
+    scanOptions: plans.map((p) => ({
+      scanName: p.mode.scanName ?? null,
+      scanFromOperational: p.mode.scanFromOperational ?? null,
+      issue: p.issue,
+      pWithin: p.pWithin,
+      medianMs: p.medianMs,
+    })),
+  };
+}
+
+function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerSettings): ModePlan {
   const starts: number[] = [];
   let cycle = 0;
   for (const d of dwells) {

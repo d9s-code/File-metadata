@@ -63,8 +63,10 @@ export function BatchEditModal({
   }
 
   const [ewGroupId, setEwGroupId] = useState("");
-  // "" leaves it; "none" unlinks them; else that operational mode's id.
+  // "" leaves it; "none" unlinks them; else that operational mode's id —
+  // moved to it (out of the others), also added to it, or taken out of it.
   const [operationalModeId, setOperationalModeId] = useState("");
+  const [operationalAction, setOperationalAction] = useState<"move" | "add" | "remove">("move");
   const [scanId, setScanId] = useState("");
   const { data: operationalModes } = useOperationalModes(emitterId);
   const { data: scans } = useScans(emitterId);
@@ -106,7 +108,10 @@ export function BatchEditModal({
   function buildFields(): BatchModeFieldEdit {
     const fields: BatchModeFieldEdit = {};
     if (ewGroupId) fields.ew_group_id = ewGroupId;
-    if (operationalModeId) fields.operational_mode_id = operationalModeId === "none" ? null : operationalModeId;
+    if (operationalModeId === "none") fields.operational_mode_id = null;
+    else if (operationalModeId && operationalAction === "add") fields.add_operational_mode_id = operationalModeId;
+    else if (operationalModeId && operationalAction === "remove") fields.remove_operational_mode_id = operationalModeId;
+    else if (operationalModeId) fields.operational_mode_id = operationalModeId;
     if (scanId) fields.scan_id = scanId === "none" ? null : scanId;
     if (sourceChange.startsWith("add:")) fields.add_source_id = sourceChange.slice(4);
     if (sourceChange.startsWith("set:")) fields.source_id = sourceChange.slice(4);
@@ -206,9 +211,20 @@ export function BatchEditModal({
             {operationalModes && operationalModes.length > 0 && (
               <label>
                 Operational mode
-                <select value={operationalModeId} onChange={(e) => setOperationalModeId(e.target.value)}>
+                <span className="batch-op-pick">
+                  <select
+                    aria-label="What to do with the operational mode"
+                    value={operationalAction}
+                    disabled={!operationalModeId || operationalModeId === "none"}
+                    onChange={(e) => setOperationalAction(e.target.value as "move" | "add" | "remove")}
+                  >
+                    <option value="move">Move to (out of the others)</option>
+                    <option value="add">Also add to</option>
+                    <option value="remove">Remove from</option>
+                  </select>
+                <select aria-label="Operational mode" value={operationalModeId} onChange={(e) => setOperationalModeId(e.target.value)}>
                   <option value="">— leave unchanged —</option>
-                  <option value="none">None (unlink)</option>
+                  <option value="none">None (out of all)</option>
                   {flatten(buildTree(operationalModes, []).roots).map((x) => (
                     <option key={x.op.id} value={x.op.id}>
                       {"\u2003".repeat(x.depth)}
@@ -216,6 +232,7 @@ export function BatchEditModal({
                     </option>
                   ))}
                 </select>
+                </span>
               </label>
             )}
             {scans && scans.length > 0 && (

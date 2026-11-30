@@ -211,8 +211,10 @@ class OperationalModeCreate(BaseModel):
     # The one it sits under (one of the same Emitter's); None — at the top.
     parent_id: UUID | None = None
     description: str | None = None
-    # One of its Emitter's scans; None — the one above it's.
+    # One of its Emitter's scans; None — the one above it's. scan_ids, when
+    # given, wins: several of them, in order (empty — the ones above it's).
     scan_id: UUID | None = None
+    scan_ids: list[UUID] | None = Field(default=None, max_length=32)
     emission: Emission | None = None
     # Its place among its siblings; None — after them.
     sort_order: int | None = None
@@ -224,8 +226,9 @@ class OperationalModeUpdate(BaseModel):
     # Moves it (with everything under it); null — to the top.
     parent_id: UUID | None = None
     description: str | None = None
-    # Null: the one above it's.
+    # Null: the one above it's. scan_ids replaces its scans (empty: the ones above it's).
     scan_id: UUID | None = None
+    scan_ids: list[UUID] | None = Field(default=None, max_length=32)
     # Replaces it (null or empty: its Modes as they are, always on).
     emission: Emission | None = None
     sort_order: int | None = None
@@ -241,7 +244,9 @@ class OperationalModeOut(BaseModel):
     parent_id: UUID | None = None
     name: str
     description: str | None = None
+    # Its scans, in order; scan_id is the first.
     scan_id: UUID | None = None
+    scan_ids: list[UUID] = Field(default_factory=list)
     emission: dict | None = None
     plan: dict | None = None
     sort_order: int

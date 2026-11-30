@@ -10,6 +10,7 @@ Every entry names the actual Mode/EW Group/Source and a human field label —
 never a raw DeepDiff path like `['ew_groups'][0]['modes'][1]['line']['rf_max_mhz']`.
 """
 
+from app.services.links import operational_modes_of, scans_of
 from app.services.dates import day_text
 
 EMITTER_FIELD_LABELS = {
@@ -85,6 +86,7 @@ MODE_FIELDS_NOT_COMPARED = frozenset(
         "source_names",
         # Compared by the operational mode's and scan's names instead (see _diff_mode).
         "operational_mode_id",
+        "operational_mode_ids",
         "scan_id",
         # Compared as text (see _diff_mode).
         "signal",
@@ -490,7 +492,7 @@ def _diff_mode(
     if old_group["id"] != new_group["id"]:
         entries.append(_entry(scope, "EW Group", "changed", old_value=old_group["name"], new_value=new_group["name"]))
     # A snapshot from before operational modes (or scans) had none: no link.
-    _link_entry(entries, scope, "Operational mode", old.get("operational_mode_id"), new.get("operational_mode_id"), operational_names)
+    _links_entry(entries, scope, "Operational mode", operational_modes_of(old), operational_modes_of(new), operational_names)
     _link_entry(entries, scope, "Scan", old.get("scan_id"), new.get("scan_id"), scan_names)
     old_signal, new_signal = signal_text(old.get("signal")), signal_text(new.get("signal"))
     if old_signal != new_signal:
@@ -533,6 +535,27 @@ def _link_entry(entries: list[dict], scope: str, label: str, old_id, new_id, nam
     if old_label and old_id in new_names and new_names[old_id] != old_label:
         old_label = f"{old_label} (now '{new_names[old_id]}')"
     entries.append(_entry(scope, label, "changed", old_value=old_label, new_value=new_names.get(new_id) if new_id else None))
+
+
+def _links_entry(entries: list[dict], scope: str, label: str, old_ids: list[str], new_ids: list[str], names: tuple[dict, dict]) -> None:
+    """Several links (operational modes, scans) by name, in order: "TRACK, SEARCH → TRACK"."""
+    if old_ids == new_ids:
+        return
+    old_names, new_names = names
+
+    def said(ids: list[str], own: dict) -> str | None:
+        out = []
+        for i in ids:
+            text = own.get(i) or old_names.get(i) or new_names.get(i)
+            if text and own is old_names and i in new_names and new_names[i] != text:
+                text = f"{text} (now '{new_names[i]}')"
+            if text:
+                out.append(text)
+        return ", ".join(out) or None
+
+    old_text, new_text = said(old_ids, old_names), said(new_ids, new_names)
+    if old_text != new_text:
+        entries.append(_entry(scope, label, "changed", old_value=old_text, new_value=new_text))
 
 
 def _diff_items(entries: list[dict], scope: str, label: str, old: list[dict] | None, new: list[dict] | None) -> None:
@@ -612,7 +635,7 @@ def compute_emitter_diff(old_snapshot: dict, new_snapshot: dict, status_labels: 
                 entries, scope, *with_plan_text, OPERATIONAL_MODE_FIELD_LABELS, OPERATIONAL_MODE_FIELDS_ADDED_LATER
             )
             before, after = old_operational[o_id], o
-            _link_entry(entries, scope, "Scan", before.get("scan_id"), after.get("scan_id"), scan_names)
+            _links_entry(entries, scope, "Scan", scans_of(before), scans_of(after), scan_names)
             if before.get("parent_id") != after.get("parent_id"):
                 entries.append(
                     _entry(

@@ -20,6 +20,8 @@ export interface ModeCreateInput {
   /** How its signal behaves (null: plain) — analysis only, never exported. */
   signal?: ModeSignal | null;
   operational_mode_id?: string | null;
+  /** Every operational mode it's in (ahead of operational_mode_id). */
+  operational_mode_ids?: string[];
   line: ModeLineFields;
   derived_from_test_record_ids?: string[];
   derived_from_intercept_entry_ids?: string[];
@@ -40,6 +42,8 @@ export interface ModeUpdateInput {
   signal?: ModeSignal | null;
   /** Null unlinks it. */
   operational_mode_id?: string | null;
+  /** Every operational mode it's in ([] — none), ahead of operational_mode_id. */
+  operational_mode_ids?: string[];
   ew_group_id?: string;
   /** Replaces the Mode's Sources (one or more). */
   source_ids?: string[];
@@ -53,8 +57,14 @@ export interface ModeUpdateInput {
 
 export interface BatchModeFieldEdit {
   ew_group_id?: string;
-  /** Links the selected Modes to one of the Emitter's operational modes (null: none). */
+  /** Moves the selected Modes to one of the Emitter's operational modes, out of any others (null: none). */
   operational_mode_id?: string | null;
+  /** Puts them in all of these, out of any others. */
+  operational_mode_ids?: string[];
+  /** Also puts them in this one, keeping the ones they're in. */
+  add_operational_mode_id?: string;
+  /** Takes them out of this one, keeping the rest. */
+  remove_operational_mode_id?: string;
   /** Gives the selected Modes one of the Emitter's scans (null: their operational mode's). */
   scan_id?: string | null;
   /** Makes this each selected Mode's only Source. */

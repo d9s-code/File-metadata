@@ -10,14 +10,16 @@ export interface OperationalMode {
   parent_id: string | null;
   name: string;
   description: string | null;
-  /** The scan it uses (one of the Emitter's); null: the one above it's. */
+  /** The scan it uses (one of the Emitter's): the first of scan_ids; null: the one above it's. */
   scan_id: string | null;
+  /** Every scan it uses, in order ([]: the one above it's). Its Modes can be in any of them. */
+  scan_ids?: string[];
   /** What it transmits over time: a timeline and on/off periods (null: its Modes as they are, always on). */
   emission?: Emission | null;
   /** Its plan, for analysis: the values planned for it (null: none here). */
   plan?: OperationalModePlan | null;
   sort_order: number;
-  /** How many of the Emitter's Modes are linked to it directly. */
+  /** How many of the Emitter's Modes are linked to it directly (a Mode in several counts in each). */
   modes_count: number;
   created_at: string;
   updated_at: string;
@@ -28,6 +30,8 @@ export interface OperationalModeInput {
   parent_id?: string | null;
   description?: string | null;
   scan_id?: string | null;
+  /** Every scan it uses ([] — the one above it's), ahead of scan_id. */
+  scan_ids?: string[];
   emission?: Emission | null;
   sort_order?: number;
   plan?: OperationalModePlan | null;

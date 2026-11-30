@@ -24,6 +24,7 @@ from app.schemas.emitter_scan import (
     EmitterScanUpdate,
     check_params,
 )
+from app.services.links import any_of, scans_of, set_scans
 from app.services.audit_service import apply_and_diff, record_audit, snapshot
 
 router = APIRouter(prefix="/emitters/{emitter_id}/scans", tags=["scans"])
@@ -59,12 +60,12 @@ def _check_name(db: Session, emitter_id: UUID, name: str, own_id: UUID | None = 
 
 def _counts(db: Session, rows: list[EmitterScan]) -> list[EmitterScan]:
     ids = [r.id for r in rows]
-    ops = dict(
-        db.query(OperationalMode.scan_id, func.count(OperationalMode.id))
-        .filter(OperationalMode.scan_id.in_(ids))
-        .group_by(OperationalMode.scan_id)
-        .all()
-    ) if ids else {}
+    # An operational mode counts for each of its scans.
+    ops: dict = {}
+    if ids:
+        for (listed_ids,) in db.query(OperationalMode.scan_ids).filter(any_of(OperationalMode.scan_ids, ids)):
+            for i in listed_ids or []:
+                ops[UUID(i)] = ops.get(UUID(i), 0) + 1
     modes = dict(
         db.query(Mode.scan_id, func.count(Mode.id)).filter(Mode.scan_id.in_(ids)).group_by(Mode.scan_id).all()
     ) if ids else {}
@@ -184,9 +185,8 @@ def delete_scan(
         changes=snapshot(row, _FIELDS),
         emitter_id=emitter_id,
     )
-    db.query(OperationalMode).filter(OperationalMode.scan_id == row.id).update(
-        {OperationalMode.scan_id: None}, synchronize_session=False
-    )
+    for op_row in db.query(OperationalMode).filter(any_of(OperationalMode.scan_ids, [row.id])):
+        set_scans(op_row, [i for i in scans_of(op_row) if i != str(row.id)])
     db.query(Mode).filter(Mode.scan_id == row.id).update({Mode.scan_id: None}, synchronize_session=False)
     db.flush()
     db.delete(row)

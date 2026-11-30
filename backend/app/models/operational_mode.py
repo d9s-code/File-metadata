@@ -36,7 +36,10 @@ class OperationalMode(UUIDPkMixin, TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # The scan it uses (one of its Emitter's); null: the one above it's.
+    # The scans it uses (its Emitter's), in order — several when it scans more
+    # than one way; none: the ones above it's. scan_id is the first of them
+    # (kept for what reads one).
+    scan_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     scan_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("emitter_scans.id", ondelete="SET NULL"), nullable=True, index=True
     )

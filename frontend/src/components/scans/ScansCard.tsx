@@ -151,16 +151,18 @@ function GroupRangeCheck({ emitterId, scans, canEdit }: { emitterId: string; sca
   const updateGroup = useUpdateEwGroup(emitterId);
   const [error, setError] = useState<string | null>(null);
   if (!modes || !ops || !groups || !scans.length) return null;
-  const { byId } = buildTree(ops, modes, new Map(scans.map((x) => [x.id, x.name])));
+  const { scanIdsOf } = buildTree(ops, modes, new Map(scans.map((x) => [x.id, x.name])));
   const scanById = new Map(scans.map((x) => [x.id, x]));
   const outside: Outside[] = [];
   for (const g of groups) {
     const used = new Map<string, { name: string; lo: number; hi: number }>();
     for (const m of modes.filter((x) => x.ew_group_id === g.id)) {
-      const id = m.scan_id ?? (m.operational_mode_id ? byId.get(m.operational_mode_id)?.scanId : null);
-      const scan = id ? scanById.get(id) : undefined;
-      const rev = scan ? scanTiming(scan).revisitS : null;
-      if (scan && rev) used.set(scan.id, { name: scan.name, lo: rev.lo, hi: rev.hi });
+      // Every scan it can be in (its own, else each its operational modes give it).
+      for (const id of scanIdsOf(m)) {
+        const scan = scanById.get(id);
+        const rev = scan ? scanTiming(scan).revisitS : null;
+        if (scan && rev) used.set(scan.id, { name: scan.name, lo: rev.lo, hi: rev.hi });
+      }
     }
     const lo = g.engineered_scan_min ?? g.scan_min;
     const hi = g.engineered_scan_max ?? g.scan_max;

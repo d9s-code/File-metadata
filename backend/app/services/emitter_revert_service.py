@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import ElementType, ElementVariant, EmitterStatus, PriType
 from app.models.emitter import Emitter
 from app.models.emitter_scan import EmitterScan
+from app.services.links import any_of, operational_modes_of, scans_of, set_operational_modes, set_scans
 from app.models.ew_group import EwGroup
 from app.models.mode import (
     ModeExtraSource,
@@ -177,9 +178,8 @@ def _reconcile_scans(db: Session, emitter: Emitter, snaps: list[dict]) -> None:
     # cleared), then the rest out of the way, then each as the snapshot has it.
     for row_id, row in live.items():
         if row_id not in target_ids:
-            db.query(OperationalMode).filter(OperationalMode.scan_id == row.id).update(
-                {OperationalMode.scan_id: None}, synchronize_session=False
-            )
+            for op_row in db.query(OperationalMode).filter(any_of(OperationalMode.scan_ids, [row.id])):
+                set_scans(op_row, [i for i in scans_of(op_row) if i != str(row.id)])
             db.query(Mode).filter(Mode.scan_id == row.id).update({Mode.scan_id: None}, synchronize_session=False)
             db.delete(row)
     db.flush()
@@ -216,9 +216,8 @@ def _reconcile_operational_modes(db: Session, emitter: Emitter, snaps: list[dict
     # each set as the snapshot has it — two that swapped names never clash.
     for row_id, row in live.items():
         if row_id not in target_ids:
-            db.query(Mode).filter(Mode.operational_mode_id == row.id).update(
-                {Mode.operational_mode_id: None}, synchronize_session=False
-            )
+            for mode in db.query(Mode).filter(any_of(Mode.operational_mode_ids, [row.id])):
+                set_operational_modes(mode, [i for i in operational_modes_of(mode) if i != str(row.id)])
             db.delete(row)
     db.flush()
     for row_id, row in live.items():
@@ -232,7 +231,7 @@ def _reconcile_operational_modes(db: Session, emitter: Emitter, snaps: list[dict
             db.add(row)
         row.name = o_snap["name"]
         row.description = o_snap.get("description")
-        row.scan_id = _existing(db, EmitterScan, o_snap.get("scan_id"))
+        set_scans(row, [x for x in (_existing(db, EmitterScan, i) for i in scans_of(o_snap)) if x])
         row.emission = o_snap.get("emission")
         row.plan = o_snap.get("plan")
         row.sort_order = o_snap.get("sort_order", 0)
@@ -328,7 +327,7 @@ def _reconcile_modes(db: Session, group: EwGroup, *, mode_snaps: list[dict]) -> 
         mode.group_pulses = m_snap.get("group_pulses")
         mode.group_off_ms = _num(m_snap.get("group_off_ms"))
         mode.signal = m_snap.get("signal")
-        mode.operational_mode_id = _existing(db, OperationalMode, m_snap.get("operational_mode_id"))
+        set_operational_modes(mode, [x for x in (_existing(db, OperationalMode, i) for i in operational_modes_of(m_snap)) if x])
         mode.extra_source_links = _extra_source_links(m_snap.get("extra_source_ids", []))
         if "generation_batch_id" in m_snap:
             mode.generation_batch_id = _existing(db, ModeGenerationBatch, m_snap["generation_batch_id"])
@@ -432,11 +431,11 @@ def build_forked_emitter(db: Session, *, source_snapshot: dict, new_name: str, c
             emitter_id=new_emitter.id,
             name=o_snap["name"],
             description=o_snap.get("description"),
-            scan_id=scan_id_map.get(o_snap.get("scan_id") or ""),
             emission=o_snap.get("emission"),
             plan=o_snap.get("plan"),
             sort_order=o_snap.get("sort_order", 0),
         )
+        set_scans(row, [scan_id_map[x] for x in scans_of(o_snap) if x in scan_id_map])
         db.add(row)
         db.flush()
         operational_id_map[o_snap["id"]] = row.id
@@ -523,8 +522,8 @@ def build_forked_emitter(db: Session, *, source_snapshot: dict, new_name: str, c
                 group_pulses=m_snap.get("group_pulses"),
                 group_off_ms=_num(m_snap.get("group_off_ms")),
                 signal=m_snap.get("signal"),
-                operational_mode_id=operational_id_map.get(m_snap.get("operational_mode_id") or ""),
             )
+            set_operational_modes(new_mode, [operational_id_map[x] for x in operational_modes_of(m_snap) if x in operational_id_map])
             new_mode.extra_source_links = [
                 ModeExtraSource(source_id=source_id_map[sid], sort_order=i)
                 for i, sid in enumerate(m_snap.get("extra_source_ids", []))

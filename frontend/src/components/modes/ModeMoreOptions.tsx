@@ -4,6 +4,7 @@ import type { OperationalMode } from "../../api/operationalModes";
 import { buildTree, flatten } from "../operationalModes/opTree";
 import { useScans } from "../../state/hooks/useScans";
 import { patternName, scanTiming, spreadText } from "../scans/scanPatterns";
+import { ChipsPicker } from "../common/ChipsPicker";
 
 /** Written to the PRS export — 100 % and 2 unless a Mode says otherwise. */
 export const DEFAULT_CONFIRMATION_QUALITY = 100;
@@ -19,8 +20,8 @@ export interface MoreOptionsValues {
   /** Sent in pulse groups: pulses in a group, then off (ms) — both or neither. */
   groupPulses?: string;
   groupOffMs?: string;
-  /** The radar's operational mode it's transmitted in ("" — none). */
-  operationalModeId?: string;
+  /** The radar's operational modes it's transmitted in, in order (none: []). */
+  operationalModeIds?: string[];
 }
 
 /** The EW Group's scan range, as a scan's revisit is checked against. */
@@ -112,8 +113,11 @@ export function ModeMoreOptions({
   const { data: scans } = useScans(emitterId);
   const scanById = new Map((scans ?? []).map((x) => [x.id, x]));
   const tree = flatten(buildTree(operationalModes ?? [], [], new Map((scans ?? []).map((x) => [x.id, x.name]))).roots);
-  const linkedNode = tree.find((x) => x.op.id === values.operationalModeId);
-  const inherited = linkedNode?.scanId ? scanById.get(linkedNode.scanId) : undefined;
+  const linkedNodes = (values.operationalModeIds ?? []).map((id) => tree.find((x) => x.op.id === id)).filter((x) => !!x);
+  // Every scan its operational modes give it (the planner counts the worst); the first stands for them here.
+  const inheritedAll = [...new Set(linkedNodes.flatMap((x) => x.scanIds))].map((id) => scanById.get(id)).filter((x) => !!x);
+  const inherited = inheritedAll[0];
+  const inheritedNames = inheritedAll.map((x) => x.name).join(" / ");
   const scan = (values.scanId ? scanById.get(values.scanId) : undefined) ?? inherited;
   const timing = scan ? scanTiming(scan) : null;
   const rev = timing?.revisitS;
@@ -128,7 +132,7 @@ export function ModeMoreOptions({
           ? `${Number(emitterIlluminationMs.toFixed(3))} ms, the Emitter's`
           : "worked out from the planner's beamwidth";
   const summary = [
-    linkedNode && linkedNode.path,
+    linkedNodes.length > 0 && linkedNodes.map((x) => x.path).join("; "),
     `Confirmation ${values.quality || "?"} % × ${values.quantity || "?"}`,
     scan && `scan ${scan.name}`,
     grouped && `groups of ${values.groupPulses}, off ${values.groupOffMs} ms`,
@@ -179,24 +183,27 @@ export function ModeMoreOptions({
           {operationalModes && operationalModes.length > 0 && (
             <label>
               Operational mode
-              <select value={values.operationalModeId ?? ""} onChange={(e) => onChange({ operationalModeId: e.target.value })}>
-                <option value="">— None —</option>
-                {tree.map((x) => (
-                  <option key={x.op.id} value={x.op.id}>
-                    {"\u2003".repeat(x.depth)}
-                    {x.op.name}
-                    {x.scanFrom === x.op.name && x.scanId ? ` (${scanById.get(x.scanId)?.name})` : ""}
-                  </option>
-                ))}
-              </select>
-              <span className="hint-text">The radar&apos;s mode it&apos;s transmitted in{inherited ? `; its scan is ${inherited.name}` : ""}.</span>
+              <ChipsPicker
+                noun="operational mode"
+                value={values.operationalModeIds ?? []}
+                onChange={(operationalModeIds) => onChange({ operationalModeIds })}
+                options={tree.map((x) => ({
+                  id: x.op.id,
+                  label: `${"\u2003".repeat(x.depth)}${x.op.name}${x.scanFrom === x.op.name && x.scanIds.length ? ` (${x.scanIds.map((id) => scanById.get(id)?.name).join(" / ")})` : ""}`,
+                  chip: x.path,
+                }))}
+              />
+              <span className="hint-text">
+                The radar&apos;s mode it&apos;s transmitted in — it can be in several
+                {inheritedNames ? `; ${inheritedAll.length > 1 ? "its scans are" : "its scan is"} ${inheritedNames}` : ""}.
+              </span>
             </label>
           )}
           {scans && scans.length > 0 && (
             <label>
               Scan
               <select value={values.scanId ?? ""} onChange={(e) => onChange({ scanId: e.target.value })}>
-                <option value="">{inherited ? `— Its operational mode's: ${inherited.name} —` : "— None of its own —"}</option>
+                <option value="">{inherited ? `— Its operational mode's: ${inheritedNames} —` : "— None of its own —"}</option>
                 {scans.map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.name} ({patternName(x.pattern)})
@@ -204,7 +211,7 @@ export function ModeMoreOptions({
                 ))}
               </select>
               <span className="hint-text">
-                For the dwell planner. Illumination time: {illumination}
+                For the dwell planner{!values.scanId && inheritedAll.length > 1 ? `, which plays it against each of ${inheritedNames} and counts the worst` : ""}. Illumination time: {illumination}
                 {rev ? `; revisit ${spreadText(rev, "s")}` : ""}. Not exported: the XML keeps the EW Group&apos;s range
                 {groupText ? ` (${groupText})` : ""}.
               </span>

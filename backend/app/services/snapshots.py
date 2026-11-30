@@ -4,6 +4,7 @@ storing in a `snapshot JSONB` column and for structured diffing.
 """
 
 from app.models.emitter import Emitter
+from app.services.links import operational_modes_of, scans_of
 from app.models.mdf import Mdf
 from app.models.mode import Mode, ModeElement
 from app.models.parameter_sequence import ParameterSequence
@@ -69,6 +70,8 @@ def _mode_dict(mode: Mode) -> dict:
         "group_off_ms": _f(mode.group_off_ms),
         "signal": mode.signal,
         "operational_mode_id": str(mode.operational_mode_id) if mode.operational_mode_id else None,
+        # Every operational mode it's in, in order (the first is operational_mode_id).
+        "operational_mode_ids": operational_modes_of(mode),
         # The first Source as before; the rest (a Mode can have several) after it.
         "source_id": str(mode.source_id),
         "source_name": mode.source.name,
@@ -150,6 +153,8 @@ def build_emitter_snapshot(emitter: Emitter) -> dict:
                 "name": o.name,
                 "description": o.description,
                 "scan_id": str(o.scan_id) if o.scan_id else None,
+                # Every scan it uses, in order (the first is scan_id).
+                "scan_ids": scans_of(o),
                 "emission": o.emission,
                 "plan": o.plan,
                 "sort_order": o.sort_order,

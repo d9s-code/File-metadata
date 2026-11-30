@@ -35,8 +35,10 @@ from app.schemas.mode import (
 )
 from app.services.audit_service import apply_and_diff, record_audit
 from app.services.mode_sources import add_mode_sources, set_mode_sources, sources_label
+from app.services.links import id_list, operational_modes_of
 from app.services.operational_mode_service import (
     check_operational_mode,
+    check_operational_modes,
     check_scan,
     name_the_change,
 )
@@ -158,6 +160,11 @@ def plan_batch_edit(
 
     if "operational_mode_id" in field_data:
         check_operational_mode(db, emitter_id, field_data["operational_mode_id"])
+    for key in ("add_operational_mode_id", "remove_operational_mode_id"):
+        if field_data.get(key) is not None:
+            check_operational_mode(db, emitter_id, field_data[key])
+    if field_data.get("operational_mode_ids") is not None:
+        check_operational_modes(db, emitter_id, field_data["operational_mode_ids"])
     if "scan_id" in field_data:
         check_scan(db, emitter_id, field_data["scan_id"])
 
@@ -195,7 +202,20 @@ def plan_batch_edit(
             new_line = ModeLineFields(**values)
             validate_pri_type_fields(mode.pri_type, new_line)
 
-            metadata_changes = {k: v for k, v in field_data.items() if k in _METADATA_FIELD_KEYS}
+            metadata_changes = {k: v for k, v in field_data.items() if k in _METADATA_FIELD_KEYS and k != "operational_mode_id"}
+            # Its operational modes: all replaced, or one added or taken off, keeping the rest.
+            ops = operational_modes_of(mode)
+            if field_data.get("operational_mode_ids") is not None:
+                ops = id_list(field_data["operational_mode_ids"])
+            elif "operational_mode_id" in field_data:
+                ops = id_list([field_data["operational_mode_id"]])
+            if field_data.get("add_operational_mode_id") is not None:
+                ops = id_list([*ops, field_data["add_operational_mode_id"]])
+            if field_data.get("remove_operational_mode_id") is not None:
+                ops = [o for o in ops if o != str(field_data["remove_operational_mode_id"])]
+            if ops != operational_modes_of(mode):
+                metadata_changes["operational_mode_ids"] = ops
+                metadata_changes["operational_mode_id"] = UUID(ops[0]) if ops else None
             planned.append(
                 PlannedModeEdit(
                     mode=mode,

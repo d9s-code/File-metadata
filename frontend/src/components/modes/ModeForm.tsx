@@ -12,6 +12,7 @@ import { SourcesPicker } from "./SourcesPicker";
 import { ModeLineFields, friendlyServerError, useModeLine } from "./ModeLineFields";
 import { useOperationalModes } from "../../state/hooks/useOperationalModes";
 import { useEmitter } from "../../state/hooks/useEmitters";
+import { opsOf } from "../operationalModes/links";
 import { ModeMoreOptions, groupsPayload, optionsProblem as findOptionsProblem, scanPayload, type MoreOptionsValues } from "./ModeMoreOptions";
 import { ModePulseTrain } from "../pulses/ModePulseTrain";
 import { SignalEditor } from "../signal/SignalEditor";
@@ -148,7 +149,7 @@ export function ModeForm({
       scanId: mode.scan_id ?? "",
       groupPulses: mode.group_pulses != null ? String(mode.group_pulses) : "",
       groupOffMs: mode.group_off_ms != null ? String(mode.group_off_ms) : "",
-      operationalModeId: mode.operational_mode_id ?? "",
+      operationalModeIds: opsOf(mode),
     });
     setSignal(signalDraftFrom(mode.signal));
   }
@@ -235,7 +236,7 @@ export function ModeForm({
       ...scanPayload(options),
       ...groupsPayload(options),
       signal: signalPayload(signal, line.values.priType === "fixed"),
-      operational_mode_id: options.operationalModeId || null,
+      operational_mode_ids: options.operationalModeIds ?? [],
       line: line.payload(),
     };
     if (onStage) {

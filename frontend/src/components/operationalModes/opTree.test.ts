@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { below, buildTree, flatten, modeParams, ownParams } from "./opTree";
+import { alsoIn, below, buildTree, flatten, modeParams, ownParams } from "./opTree";
 import type { OperationalMode } from "../../api/operationalModes";
 import type { Mode } from "../../types/domain";
 
@@ -83,5 +83,35 @@ describe("the radar as a tree", () => {
 
   it("a Mode's values, as shown", () => {
     expect(modeParams(mode("x", null, 100))).toMatchObject({ pri_type: "Fixed", rf: "9400–9450 MHz", pri: "100 µs", jitter: "—", scan: "—" });
+  });
+});
+
+describe("a Mode in several operational modes, one with several scans", () => {
+  const search = { ...op("search", "SEARCH"), scan_ids: ["rotate", "sector"], scan_id: "rotate" };
+  const names = new Map([
+    ["dwell", "ESA dwell"],
+    ["rotate", "Rotate"],
+    ["sector", "Sector"],
+  ]);
+  const both = { ...mode("Both", "search", 100), operational_mode_ids: ["search", "t1"] } as Mode;
+
+  it("shows it under each, says where else it is, and gives it every scan they give it", () => {
+    const { byId, unlinked, scanIdsOf, scanOf } = buildTree([...ops, search], [both], names);
+    expect(byId.get("search")!.modes.map((m) => m.name)).toEqual(["Both"]);
+    expect(byId.get("t1")!.modes.map((m) => m.name)).toEqual(["Both"]);
+    expect(unlinked).toEqual([]);
+    expect(byId.get("search")!.scanIds).toEqual(["rotate", "sector"]);
+    expect(scanIdsOf(both)).toEqual(["rotate", "sector", "dwell"]);
+    expect(scanOf(both)).toBe("Rotate / Sector / ESA dwell");
+    expect(alsoIn(both, "search", byId)).toEqual(["TRACK › Track 1"]);
+    expect(alsoIn(both, "t1", byId)).toEqual(["SEARCH"]);
+    // Its own scan: only that.
+    expect(scanIdsOf({ ...both, scan_id: "sector" } as Mode)).toEqual(["sector"]);
+  });
+
+  it("counts it once in an operational mode it's in twice over (itself and one under it)", () => {
+    const m = { ...mode("X", "track", 100), operational_mode_ids: ["track", "t1"] } as Mode;
+    const { byId } = buildTree(ops, [m], names);
+    expect(byId.get("track")!.allModes.map((x) => x.name)).toEqual(["X"]);
   });
 });

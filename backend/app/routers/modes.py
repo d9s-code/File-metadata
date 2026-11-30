@@ -37,7 +37,8 @@ from app.services.dsl_mode_service import create_mode_from_dsl
 from app.services.frametime_service import FRAME_TIME_DECIMALS, compute_frametime_us
 from app.services.mode_sources import resolve_sources, set_mode_sources, sources_label
 from app.services.mode_test_status_service import attach_mode_extras
-from app.services.operational_mode_service import check_operational_mode, check_scan, name_the_change
+from app.services.links import id_list, set_operational_modes
+from app.services.operational_mode_service import check_operational_modes, check_scan, listed, name_the_change
 
 router = APIRouter(prefix="/ew-groups/{ew_group_id}/modes", tags=["modes"])
 
@@ -124,7 +125,10 @@ def create_mode_record(
     Sources, the test records and Intercept entries it's derived from, and
     its Audit Log entry. The caller commits."""
     sources = resolve_sources(db, emitter_id=ew_group.emitter_id, source_ids=payload.all_source_ids())
-    check_operational_mode(db, ew_group.emitter_id, payload.operational_mode_id)
+    operational_ids = id_list(
+        payload.operational_mode_ids if payload.operational_mode_ids is not None else [payload.operational_mode_id]
+    )
+    check_operational_modes(db, ew_group.emitter_id, operational_ids)
     check_scan(db, ew_group.emitter_id, payload.scan_id)
     app_settings.fill_confirmation(db, payload)
 
@@ -140,9 +144,9 @@ def create_mode_record(
         group_pulses=payload.group_pulses,
         group_off_ms=payload.group_off_ms,
         signal=payload.signal.stored() if payload.signal else None,
-        operational_mode_id=payload.operational_mode_id,
         generation_batch_id=generation_batch_id,
     )
+    set_operational_modes(mode, operational_ids)
     set_mode_sources(mode, sources)
     db.add(mode)
     db.flush()
@@ -309,8 +313,9 @@ def update_mode_record(db: Session, mode: Mode, payload: ModeUpdate, actor_id: U
             check_groups(data.get("group_pulses", mode.group_pulses), data.get("group_off_ms", mode.group_off_ms))
         except ValueError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
-    if "operational_mode_id" in data:
-        check_operational_mode(db, mode.source.emitter_id, data["operational_mode_id"])
+    listed(data, "operational_mode_id", "operational_mode_ids")
+    if "operational_mode_ids" in data:
+        check_operational_modes(db, mode.source.emitter_id, data["operational_mode_ids"])
     changes = name_the_change(db, apply_and_diff(mode, data))
     if new_sources is not None and [s.id for s in new_sources] != mode.source_ids:
         old_names = mode.source_names

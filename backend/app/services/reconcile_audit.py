@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import AuditAction, AuditEntityType
 from app.services.audit_service import record_audit
+from app.services.links import operational_modes_of, scans_of
 
 # A Mode's line, as its own create and update entries name the fields.
 _LINE_FIELDS = (
@@ -47,6 +48,11 @@ def _scans(snapshot: dict) -> dict[str, dict]:
     }
 
 
+def _joined(names: dict, ids: list[str]) -> str | None:
+    """Several linked ones by name ("TRACK, SEARCH"); none: None."""
+    return ", ".join(names.get(i, "?") for i in ids) or None
+
+
 def _operational(snapshot: dict) -> dict[str, dict]:
     """Each operational mode: its fields, what it's under (by name) and its plan, as text."""
     from app.services.emitter_diff_service import emission_text, plan_text
@@ -57,7 +63,7 @@ def _operational(snapshot: dict) -> dict[str, dict]:
         o["id"]: {
             **{f: o.get(f) for f in _OPERATIONAL_FIELDS},
             "under": names.get(o.get("parent_id") or ""),
-            "scan": _scan_names(snapshot).get(o.get("scan_id") or ""),
+            "scan": _joined(_scan_names(snapshot), scans_of(o)),
             "emission": emission_text(o.get("emission"), _mode_names(snapshot)),
             "plan": plan_text(o.get("plan")),
         }
@@ -82,7 +88,7 @@ def _modes(snapshot: dict) -> dict[str, dict]:
                 "notes": m.get("notes"),
                 "confirmation_quality": m.get("confirmation_quality"),
                 "confirmation_quantity": m.get("confirmation_quantity"),
-                "operational_mode": operational.get(m.get("operational_mode_id") or ""),
+                "operational_mode": _joined(operational, operational_modes_of(m)),
                 "scan": scans.get(m.get("scan_id") or ""),
                 "group_pulses": m.get("group_pulses"),
                 "group_off_ms": m.get("group_off_ms"),

@@ -382,8 +382,10 @@ export interface Mode {
   group_off_ms?: number | null;
   /** How its signal behaves beyond its ranges (RF, PRI, PW, inside a pulse, polarisation) — analysis only, never exported. */
   signal?: ModeSignal | null;
-  /** The radar's operational mode it's transmitted in (one of its Emitter's). */
+  /** The radar's operational mode it's transmitted in (one of its Emitter's): the first of operational_mode_ids. */
   operational_mode_id?: string | null;
+  /** Every operational mode it's transmitted in, in order (it can be in several). */
+  operational_mode_ids?: string[];
   generation_batch_id: string | null;
   created_at: string;
   updated_at: string;

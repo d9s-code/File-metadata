@@ -290,3 +290,21 @@ describe("each Emitter's own beamwidth", () => {
     expect(beamOf({ ...base, beamwidthDeg: null }, s)).toBe(3);
   });
 });
+
+describe("a Mode that can be in several scans", () => {
+  it("is played in each, and the worst counts — saying which", () => {
+    const dwells = [dwell(9400, 100), dwell(3000, 900)];
+    const fine = mode({ scanName: "Steady", scanS: null, scanFrom: "operational", scanFromOperational: "TRACK" });
+    const locked = mode({ scanName: "Rotate", scanS: [2, 2], scanFrom: "operational", scanFromOperational: "SEARCH" });
+    expect(planMode(fine, dwells, 10, S).issue).toBe("ok");
+    const p = planMode({ ...fine, otherScans: [locked] }, dwells, 10, S);
+    expect(p.issue).toBe("synchronism");
+    expect(p.mode.scanName).toBe("Rotate");
+    expect(p.scanOptions?.map((o) => [o.scanName, o.scanFromOperational, o.issue])).toEqual([
+      ["Rotate", "SEARCH", "synchronism"],
+      ["Steady", "TRACK", "ok"],
+    ]);
+    // One scan only: no options listed.
+    expect(planMode(fine, dwells, 10, S).scanOptions).toBeUndefined();
+  });
+});

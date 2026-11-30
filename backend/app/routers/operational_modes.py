@@ -31,11 +31,12 @@ from app.schemas.operational_mode import (
 )
 from app.services.audit_service import apply_and_diff, record_audit, snapshot
 from app.services.mode_batch_service import apply_batch_edit, plan_batch_edit
-from app.services.operational_mode_service import check_scan, name_the_change
+from app.services.links import any_of, operational_modes_of, set_operational_modes
+from app.services.operational_mode_service import check_scans, listed, name_the_change
 
 router = APIRouter(prefix="/emitters/{emitter_id}/operational-modes", tags=["operational-modes"])
 
-_FIELDS = ["name", "parent_id", "description", "scan_id", "emission", "sort_order", "plan"]
+_FIELDS = ["name", "parent_id", "description", "scan_id", "scan_ids", "emission", "sort_order", "plan"]
 
 
 def _next_place(db: Session, emitter_id: UUID, parent_id: UUID | None) -> int:
@@ -66,7 +67,7 @@ def _get_or_404(db: Session, emitter_id: UUID, operational_mode_id: UUID) -> Ope
 
 
 def _with_count(db: Session, row: OperationalMode) -> OperationalMode:
-    row.modes_count = db.query(func.count(Mode.id)).filter(Mode.operational_mode_id == row.id).scalar() or 0
+    row.modes_count = db.query(func.count(Mode.id)).filter(any_of(Mode.operational_mode_ids, [row.id])).scalar() or 0
     return row
 
 
@@ -136,21 +137,20 @@ def list_operational_modes(
     emitter_id: UUID, db: Session = Depends(get_db), _=Depends(require_role(Role.viewer))
 ) -> list[OperationalMode]:
     _emitter_or_404(db, emitter_id)
-    counts = dict(
-        db.query(Mode.operational_mode_id, func.count(Mode.id))
-        .join(OperationalMode, Mode.operational_mode_id == OperationalMode.id)
-        .filter(OperationalMode.emitter_id == emitter_id)
-        .group_by(Mode.operational_mode_id)
-        .all()
-    )
     rows = (
         db.query(OperationalMode)
         .filter(OperationalMode.emitter_id == emitter_id)
         .order_by(OperationalMode.sort_order, OperationalMode.name)
         .all()
     )
+    # Each Mode counts in every operational mode it's in.
+    counts: dict[str, int] = {}
+    if rows:
+        for (ids,) in db.query(Mode.operational_mode_ids).filter(any_of(Mode.operational_mode_ids, [r.id for r in rows])):
+            for i in ids or []:
+                counts[i] = counts.get(i, 0) + 1
     for row in rows:
-        row.modes_count = counts.get(row.id, 0)
+        row.modes_count = counts.get(str(row.id), 0)
     return rows
 
 
@@ -168,7 +168,8 @@ def create_operational_mode(
     data["plan"] = payload.plan.stored() if payload.plan else None
     data["emission"] = _emission(db, emitter_id, payload.emission)
     _check_parent(db, emitter_id, data["parent_id"])
-    check_scan(db, emitter_id, data["scan_id"])
+    listed(data, "scan_id", "scan_ids")
+    check_scans(db, emitter_id, data.get("scan_ids"))
     data["name"] = _check_name(db, emitter_id, data["name"], data["parent_id"])
     if data["sort_order"] is None:
         data["sort_order"] = _next_place(db, emitter_id, data["parent_id"])
@@ -215,8 +216,9 @@ def update_operational_mode(
         data.pop("sort_order")
     if "parent_id" in data and data["parent_id"] != row.parent_id and "sort_order" not in data:
         data["sort_order"] = _next_place(db, emitter_id, data["parent_id"])
-    if "scan_id" in data:
-        check_scan(db, emitter_id, data["scan_id"])
+    listed(data, "scan_id", "scan_ids")
+    if "scan_ids" in data:
+        check_scans(db, emitter_id, data["scan_ids"])
     old_name = row.name
     changes = name_the_change(db, apply_and_diff(row, data))
     record_audit(
@@ -248,7 +250,8 @@ def delete_operational_mode(
     """What was under it — its Modes and the operational modes below it —
     moves up to its parent (to none / the top when it has none)."""
     row = _get_or_404(db, emitter_id, operational_mode_id)
-    linked = db.query(func.count(Mode.id)).filter(Mode.operational_mode_id == row.id).scalar() or 0
+    in_it = db.query(Mode).filter(any_of(Mode.operational_mode_ids, [row.id])).all()
+    linked = len(in_it)
     children = db.query(OperationalMode).filter(OperationalMode.parent_id == row.id).all()
     for child in children:
         # A child whose name its new siblings already have can't move up.
@@ -264,9 +267,11 @@ def delete_operational_mode(
         changes=snapshot(row, _FIELDS),
         emitter_id=emitter_id,
     )
-    db.query(Mode).filter(Mode.operational_mode_id == row.id).update(
-        {Mode.operational_mode_id: row.parent_id}, synchronize_session=False
-    )
+    # Its Modes move up: its place in each Mode's list goes to its parent (or, at the top, just goes).
+    for mode in in_it:
+        ids = operational_modes_of(mode)
+        up = [str(row.parent_id)] if row.parent_id else []
+        set_operational_modes(mode, [x for i in ids for x in (up if i == str(row.id) else [i])])
     for child in children:
         child.parent_id = row.parent_id
     db.flush()
@@ -335,7 +340,7 @@ def set_values_below(
     if not values:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Nothing to set")
     below = _below(db, emitter_id, row.id)
-    mode_ids = [m for (m,) in db.query(Mode.id).filter(Mode.operational_mode_id.in_(below))]
+    mode_ids = [m for (m,) in db.query(Mode.id).filter(any_of(Mode.operational_mode_ids, below))]
     if not mode_ids:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"No Modes are under '{row.name}' yet")
     planned, errors = plan_batch_edit(

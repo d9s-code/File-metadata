@@ -1,7 +1,7 @@
 import { Fragment, useDeferredValue, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { platformCoverageApi } from "../../api/platforms";
+import { platformCoverageApi, type CoverageMode, type EmitterCoverage } from "../../api/platforms";
 import { num } from "./DwellChart";
 import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
@@ -34,6 +34,61 @@ function readSettings(): PlannerSettings {
   }
 }
 
+/** One of a pinned Emitter's Modes as the planner plays it, in one of the scans it can be in. */
+function plannerMode(
+  e: EmitterCoverage,
+  m: CoverageMode,
+  key: string,
+  scan: NonNullable<CoverageMode["planner"]>["scan"] | null,
+  scanFrom: "mode" | "operational" | null,
+  scanFromOp: string | null,
+): PlannerMode {
+  const timing = scan ? scanTiming(scan, m.planner?.mean_interval_us) : null;
+  const rev = timing?.revisitS;
+  const pl = m.planner;
+  // Its pulses when not continuous: an operational mode's timeline, else its own pulse groups.
+  const train = pl?.timeline?.steps.length
+    ? timelineTrain(pl.timeline.steps)
+    : pl?.group_pulses && pl.group_off_ms != null
+      ? modeTrain(pl.steps_us ?? [], pl.group_pulses, pl.group_off_ms)
+      : null;
+  const params = (scan?.params ?? {}) as Record<string, number>;
+  return {
+    key,
+    emitterId: e.emitter_id,
+    emitterName: e.designation ? `${e.designation} — ${e.emitter_name}` : e.emitter_name,
+    modeName: m.name,
+    priType: m.pri_type,
+    rf: m.rf,
+    longestIntervalUs: m.planner?.longest_interval_us ?? null,
+    frameUs: m.planner?.frame_us ?? null,
+    // Its scan's revisit; a tracking scan is on it all the time; without either, the EW Group's range.
+    scanS: timing?.continuous ? null : rev ? [rev.lo, rev.hi] : (m.planner?.scan_s ?? null),
+    scanFrom: timing && (timing.continuous || rev) ? (scanFrom ?? null) : m.planner?.scan_s ? "group" : null,
+    scanFromOperational: scanFromOp ?? null,
+    scanName: scan?.name ?? null,
+    scanPattern: scan?.pattern ?? null,
+    groupScanS: m.planner?.group_scan_s ?? null,
+    illuminationTimeMs: e.illumination_time_ms ?? null,
+    beamwidthDeg: scan?.beam_az_deg ?? e.beam_az_deg ?? null,
+    beamFrom: scan?.beam_az_deg ? "scan" : e.beam_az_deg ? "emitter" : null,
+    operationalMode: m.planner?.operational_mode ?? null,
+    scanIlluminationMs: timing?.illuminationMs?.nom ?? null,
+    looks:
+      timing && timing.looks > 1 && params.frame_s > 0 && params.bars > 0
+        ? { count: timing.looks, spacingMs: (params.frame_s / Math.round(params.bars)) * 1000 }
+        : null,
+    train,
+    timelineOf: pl?.timeline?.operational_mode ?? null,
+    onOffS: pl?.on_off_s ?? null,
+    onOffFrom: pl?.on_off_from ?? null,
+    blankedShare: scan ? blankedShare(scan) : 0,
+    rfBehaviour: pl?.rf_behaviour ?? null,
+    priority: m.planner?.priority ?? null,
+    confirmationQuantity: m.planner?.confirmation_quantity ?? null,
+  };
+}
+
 /** The Platforms' pinned Modes, as the planner reads them — every Mode once. */
 function usePlannerModes(platformIds: string[]): PlannerMode[] | undefined {
   const results = useQueries({
@@ -47,51 +102,10 @@ function usePlannerModes(platformIds: string[]): PlannerMode[] | undefined {
         for (const m of e.modes) {
           const key = `${e.emitter_id}:${m.id ?? m.name}`;
           if (seen.has(key) || !m.rf) continue;
-          const scan = m.planner?.scan ?? null;
-          const timing = scan ? scanTiming(scan, m.planner?.mean_interval_us) : null;
-          const rev = timing?.revisitS;
-          const pl = m.planner;
-          // Its pulses when not continuous: an operational mode's timeline, else its own pulse groups.
-          const train = pl?.timeline?.steps.length
-            ? timelineTrain(pl.timeline.steps)
-            : pl?.group_pulses && pl.group_off_ms != null
-              ? modeTrain(pl.steps_us ?? [], pl.group_pulses, pl.group_off_ms)
-              : null;
-          const params = (scan?.params ?? {}) as Record<string, number>;
-          seen.set(key, {
-            key,
-            emitterId: e.emitter_id,
-            emitterName: e.designation ? `${e.designation} — ${e.emitter_name}` : e.emitter_name,
-            modeName: m.name,
-            priType: m.pri_type,
-            rf: m.rf,
-            longestIntervalUs: m.planner?.longest_interval_us ?? null,
-            frameUs: m.planner?.frame_us ?? null,
-            // Its scan's revisit; a tracking scan is on it all the time; without either, the EW Group's range.
-            scanS: timing?.continuous ? null : rev ? [rev.lo, rev.hi] : (m.planner?.scan_s ?? null),
-            scanFrom: timing && (timing.continuous || rev) ? (m.planner?.scan_from ?? null) : m.planner?.scan_s ? "group" : null,
-            scanFromOperational: m.planner?.scan_from_operational ?? null,
-            scanName: scan?.name ?? null,
-            scanPattern: scan?.pattern ?? null,
-            groupScanS: m.planner?.group_scan_s ?? null,
-            illuminationTimeMs: e.illumination_time_ms ?? null,
-            beamwidthDeg: scan?.beam_az_deg ?? e.beam_az_deg ?? null,
-            beamFrom: scan?.beam_az_deg ? "scan" : e.beam_az_deg ? "emitter" : null,
-            operationalMode: m.planner?.operational_mode ?? null,
-            scanIlluminationMs: timing?.illuminationMs?.nom ?? null,
-            looks:
-              timing && timing.looks > 1 && params.frame_s > 0 && params.bars > 0
-                ? { count: timing.looks, spacingMs: (params.frame_s / Math.round(params.bars)) * 1000 }
-                : null,
-            train,
-            timelineOf: pl?.timeline?.operational_mode ?? null,
-            onOffS: pl?.on_off_s ?? null,
-            onOffFrom: pl?.on_off_from ?? null,
-            blankedShare: scan ? blankedShare(scan) : 0,
-            rfBehaviour: pl?.rf_behaviour ?? null,
-            priority: m.planner?.priority ?? null,
-            confirmationQuantity: m.planner?.confirmation_quantity ?? null,
-          });
+          // In each scan it can be in (its own, else each its operational modes give it): the planner counts the worst.
+          const options = m.planner?.scans?.length ? m.planner.scans : [{ scan: m.planner?.scan ?? null, scan_from: m.planner?.scan_from ?? null, scan_from_operational: m.planner?.scan_from_operational ?? null }];
+          const [first, ...rest] = options.map((o) => plannerMode(e, m, key, o.scan, o.scan_from, o.scan_from_operational));
+          seen.set(key, rest.length ? { ...first, otherScans: rest } : first);
         }
     return [...seen.values()];
     // results' data is what matters; the array itself is new every render.
@@ -448,6 +462,16 @@ export function DwellPlanner({
                             {p.mode.scanName}: all the time
                           </span>
                         )
+                      )}
+                      {p.scanOptions && p.scanOptions.length > 1 && (
+                        <span
+                          className="jitter-subline planner-worst-of"
+                          title={`It can be in ${p.scanOptions.length} scans (through its operational modes) — played in each, the worst counts:\n${p.scanOptions
+                            .map((o) => `${o.scanName ?? "EW Group's"}${o.scanFromOperational ? ` (${o.scanFromOperational})` : ""}: ${ISSUE[o.issue].label}, ${pct(o.pWithin)} in time`)
+                            .join("\n")}`}
+                        >
+                          worst of {p.scanOptions.length} scans: {p.scanOptions[0].scanName ?? "EW Group's"}
+                        </span>
                       )}
                     </td>
                     <td className="num">

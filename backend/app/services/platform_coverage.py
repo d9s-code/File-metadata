@@ -13,6 +13,7 @@ from app.models.mdf import MdfPlatformLink
 from app.models.platform import Platform, PlatformEmitterLink, PlatformVersion
 from app.services.delta import apply_delta
 from app.services.frametime_service import effective_frametime_us
+from app.services.links import operational_modes_of, scans_of
 
 
 def _span(lo, hi):
@@ -59,8 +60,24 @@ def _planner(
     scans = scans or {}
     operational = operational or {}
     own = scans.get(mode.get("scan_id") or "")
-    inherited = scans.get(operational.get("scan_id") or "")
-    scan = own or inherited
+    # Every scan it can be in: its own, else each its operational modes give
+    # it — the planner plays it against each and counts the worst.
+    options = (
+        [{"scan": own, "scan_from": "mode", "scan_from_operational": None, "operational_mode": None}]
+        if own
+        else [
+            {
+                "scan": scans[c["scan_id"]],
+                "scan_from": "operational",
+                "scan_from_operational": c["from"],
+                "operational_mode": c["operational_mode"],
+            }
+            for c in operational.get("candidates") or []
+            if c["scan_id"] in scans
+        ]
+    )
+    first = options[0] if options else {}
+    scan = first.get("scan")
     def clamp(span):
         return [max(span[0], 0.0), span[1]] if span else None
 
@@ -73,16 +90,19 @@ def _planner(
         # Its scan, as the Emitter has it (pattern, values, beamwidths), and
         # where it comes from: the Mode's own or an operational mode's.
         "scan": scan,
-        "scan_from": "mode" if own else "operational" if inherited else None,
-        "scan_from_operational": operational.get("scan_from") if not own and inherited else None,
+        "scan_from": first.get("scan_from"),
+        "scan_from_operational": first.get("scan_from_operational"),
+        # All of them (the first is `scan`): more than one, the planner counts the worst.
+        "scans": options,
         # Without one: the EW Group's overall range (with its delta), s.
         "scan_s": clamp(group_scan),
         "group_scan_s": clamp(group_scan),
         "priority": group.get("threat_priority"),
         "confirmation_quantity": mode.get("confirmation_quantity"),
         "group_name": group.get("name"),
-        # The radar's operational mode it's transmitted in ("TRACK › Track 2").
+        # The radar's operational mode(s) it's transmitted in ("TRACK › Track 2"; several: "; ").
         "operational_mode": operational.get("path"),
+        "operational_modes": operational.get("paths") or [],
         # How its RF behaves (agile, hopping over channels, swept, several at once); None: fixed.
         "rf_behaviour": (mode.get("signal") or {}).get("rf"),
         # Its gaps between pulses, µs, as the planner counts them (a Fixed PRI's longest; a stagger's steps).
@@ -144,33 +164,58 @@ def _mode_ranges(
 
 
 def _operational_effective(rows: list[dict]) -> dict[str, dict]:
-    """Each operational mode with its path ("TRACK › Track 2"), the scan it
+    """Each operational mode with its path ("TRACK › Track 2"), the scans it
     gives its Modes and its on/off periods: its own, else the nearest one
-    above it with one (and that one's name)."""
+    above it with some (and that one's name)."""
     by_id = {o["id"]: o for o in rows}
     out = {}
     for op_id in by_id:
-        names, scan, source, on_off, on_off_from, chain, current, seen = [], None, None, None, None, [], op_id, set()
+        names, scan_ids, source, on_off, on_off_from, chain, current, seen = [], [], None, None, None, [], op_id, set()
         while current and current in by_id and current not in seen:
             seen.add(current)
             row = by_id[current]
             names.append(row["name"])
             chain.append(current)
-            if scan is None and row.get("scan_id"):
-                scan, source = row["scan_id"], row["name"]
+            if not scan_ids and scans_of(row):
+                scan_ids, source = scans_of(row), row["name"]
             emission = row.get("emission") or {}
             if on_off is None and emission.get("on_s") is not None:
                 on_off, on_off_from = [float(emission["on_s"]), float(emission["off_s"])], row["name"]
             current = row.get("parent_id")
         out[op_id] = {
             "path": " › ".join(reversed(names)),
-            "scan_id": scan,
+            "scan_id": scan_ids[0] if scan_ids else None,
+            "scan_ids": scan_ids,
             "scan_from": source,
             "on_off_s": on_off,
             "on_off_from": on_off_from,
             "chain": chain,
         }
     return out
+
+
+def _of_mode(mode: dict, effective: dict[str, dict]) -> dict:
+    """What a Mode gets from the operational modes it's in (it can be in
+    several): their paths ("SEARCH; TRACK › Track 2"), every scan any of them
+    gives it (each with the operational mode it comes from), the on/off
+    periods of the first with some, and their chains."""
+    rows = [effective[i] for i in operational_modes_of(mode) if i in effective]
+    if not rows:
+        return {}
+    candidates: list[dict] = []
+    for r in rows:
+        for scan_id in r.get("scan_ids") or []:
+            if all(c["scan_id"] != scan_id for c in candidates):
+                candidates.append({"scan_id": scan_id, "from": r.get("scan_from"), "operational_mode": r["path"]})
+    timed = next((r for r in rows if r.get("on_off_s")), {})
+    return {
+        "path": "; ".join(r["path"] for r in rows),
+        "paths": [r["path"] for r in rows],
+        "candidates": candidates,
+        "on_off_s": timed.get("on_off_s"),
+        "on_off_from": timed.get("on_off_from"),
+        "chain": [c for r in rows for c in r.get("chain", [])],
+    }
 
 
 def _pulses(mode: dict) -> dict:
@@ -227,7 +272,7 @@ def _timelines(rows: list[dict], modes: dict[str, dict], effective: dict[str, di
     for mode_id, op_ids in naming.items():
         if mode_id not in modes:
             continue
-        chain = effective.get(modes[mode_id].get("operational_mode_id") or "", {}).get("chain", [])
+        chain = _of_mode(modes[mode_id], effective).get("chain", [])
         op_id = next((c for c in chain if c in op_ids), op_ids[0])
         out[mode_id] = resolved(op_id, mode_id)
     return out
@@ -244,7 +289,7 @@ def emitter_coverage(snapshot: dict, *, emitter_id, emitter_name: str, designati
         for group in snapshot.get("ew_groups", [])
         for mode in group.get("modes", [])
         if (ranges := _mode_ranges(
-                mode, group, operational.get(mode.get("operational_mode_id") or ""), scans, timelines.get(mode.get("id") or "")
+                mode, group, _of_mode(mode, operational), scans, timelines.get(mode.get("id") or "")
             )) is not None
     ]
     return {

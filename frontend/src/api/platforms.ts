@@ -155,14 +155,22 @@ export interface CoverageMode {
     scan_from?: "mode" | "operational" | null;
     /** When it's an operational mode's: which one it's set on. */
     scan_from_operational?: string | null;
+    /** Every scan it can be in (the first is `scan`): its own, else each its operational modes give it. */
+    scans?: {
+      scan: NonNullable<NonNullable<CoverageMode["planner"]>["scan"]>;
+      scan_from: "mode" | "operational";
+      scan_from_operational: string | null;
+      operational_mode: string | null;
+    }[];
     /** Its EW Group's overall scan range, s (with the delta) — what's used without a scan. */
     scan_s: [number, number] | null;
     group_scan_s?: [number, number] | null;
     priority: number | null;
     confirmation_quantity: number | null;
     group_name: string | null;
-    /** The radar's operational mode it's transmitted in ("TRACK › Track 2"). */
+    /** The radar's operational mode(s) it's transmitted in ("TRACK › Track 2"; several joined by "; "). */
     operational_mode?: string | null;
+    operational_modes?: string[];
     /** How its RF behaves (agile, hopping, swept, several at once); null: fixed. */
     rf_behaviour?: RfBehaviour | null;
     /** Its gaps between pulses, µs, as the planner counts them (a Fixed PRI's longest; a stagger's steps). */

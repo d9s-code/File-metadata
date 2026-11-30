@@ -252,3 +252,19 @@
   border-style: dotted;
   opacity: 0.85;
 }
+
+/* A Mode in several operational modes: where else it is, and × to take it out of this one only. */
+.op-also {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-left: 0.4rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+}
+.op-also .link-button {
+  padding: 0 0.15rem;
+}

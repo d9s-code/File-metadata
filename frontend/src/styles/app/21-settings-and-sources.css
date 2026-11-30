@@ -799,3 +799,13 @@ ul.json-preview-warn {
   margin: 0 0 0.4rem;
   padding-left: 1.1rem;
 }
+
+/* Batch edit: what to do (move to / also add to / remove from) beside which operational mode. */
+.batch-op-pick {
+  display: flex;
+  gap: 0.35rem;
+}
+.batch-op-pick select:first-child {
+  width: auto;
+  flex: 0 0 auto;
+}

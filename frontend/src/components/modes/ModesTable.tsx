@@ -1,4 +1,5 @@
 import { useOperationalModes } from "../../state/hooks/useOperationalModes";
+import { opsOf } from "../operationalModes/links";
 import { buildTree } from "../operationalModes/opTree";
 import { useScans } from "../../state/hooks/useScans";
 import { patternName, scanTiming, spreadText } from "../scans/scanPatterns";
@@ -151,7 +152,7 @@ export function ModesTable({
   const { data: scans } = useScans(emitterId);
   const operationalById = useMemo(() => {
     const { byId } = buildTree(operationalModes ?? [], [], new Map((scans ?? []).map((x) => [x.id, x.name])));
-    return new Map([...byId].map(([id, n]) => [id, { name: n.path, scanId: n.scanId }]));
+    return new Map([...byId].map(([id, n]) => [id, { name: n.path, scanIds: n.scanIds }]));
   }, [operationalModes, scans]);
   const scanById = useMemo(() => new Map((scans ?? []).map((x) => [x.id, x])), [scans]);
   const { canEdit } = useEmitterCheckoutState(emitter);
@@ -295,11 +296,17 @@ export function ModesTable({
       confirmation_quality: () => td("confirmation_quality", `${m.confirmation_quality}%`),
       confirmation_quantity: () => td("confirmation_quantity", m.confirmation_quantity),
       operational_mode: () => {
-        const o = m.operational_mode_id ? operationalById.get(m.operational_mode_id) : undefined;
+        const os = opsOf(m)
+          .map((id) => operationalById.get(id))
+          .filter((o) => !!o);
         return (
           <td key="operational_mode">
-            {o ? (
-              <span title={o.scanId && scanById.get(o.scanId) ? `Its scan: ${scanById.get(o.scanId)!.name}` : undefined}>{o.name}</span>
+            {os.length ? (
+              os.map((o, i) => (
+                <span key={o.name} className={i ? "jitter-subline" : undefined} title={o.scanIds.length ? `Its scan: ${o.scanIds.map((id) => scanById.get(id)?.name).join(" / ")}` : undefined}>
+                  {o.name}
+                </span>
+              ))
             ) : (
               <span className="hint-text">—</span>
             )}
@@ -314,8 +321,9 @@ export function ModesTable({
       scan: () => {
         // Its own scan, else its operational mode's (or the nearest above it).
         const own = m.scan_id ? scanById.get(m.scan_id) : undefined;
-        const opScan = m.operational_mode_id ? operationalById.get(m.operational_mode_id)?.scanId : null;
-        const x = own ?? (opScan ? scanById.get(opScan) : undefined);
+        const opScans = [...new Set(opsOf(m).flatMap((id) => operationalById.get(id)?.scanIds ?? []))];
+        const x = own ?? (opScans[0] ? scanById.get(opScans[0]) : undefined);
+        const others = own ? [] : opScans.slice(1).map((id) => scanById.get(id)?.name).filter(Boolean);
         const t = x ? scanTiming(x, m.pri_type === "fixed" && m.line?.pri_min_us != null && m.line.pri_max_us != null ? (m.line.pri_min_us + m.line.pri_max_us) / 2 : null) : null;
         return (
           <td key="scan">
@@ -324,7 +332,8 @@ export function ModesTable({
                 title={`${patternName(x.pattern)}${own ? "" : ", its operational mode's"} — illumination ${t?.continuous ? "all the time" : spreadText(t?.illuminationMs ?? null, "ms")}, revisit ${spreadText(t?.revisitS ?? null, "s")}`}
               >
                 {x.name}
-                {!own && <span className="jitter-subline">from its operational mode</span>}
+                {others.length > 0 && ` / ${others.join(" / ")}`}
+                {!own && <span className="jitter-subline">from its operational mode{opsOf(m).length > 1 ? "s" : ""}</span>}
               </span>
             ) : (
               <span className="hint-text">—</span>

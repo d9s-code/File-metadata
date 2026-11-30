@@ -664,7 +664,9 @@ test("Operational modes as a tree: TRACK holds Track 1 and 2, shows what they sh
   await card.getByRole("button", { name: "Actions for TRACK", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit…" }).click();
   const edit = page.getByRole("dialog");
-  await edit.getByLabel("Scan").selectOption({ label: "Fast dwell (Electronic (ESA) dwell)" });
+  // (Its one scan taken off, the other picked: an operational mode can use several.)
+  await edit.getByRole("button", { name: "Remove Track dwell" }).click();
+  await edit.getByLabel("Scan", { exact: true }).selectOption({ label: "Fast dwell (Electronic (ESA) dwell)" });
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(edit).toBeHidden();
   const track2 = card.locator("tr", { has: page.getByText("Track 2", { exact: true }) });
@@ -676,6 +678,57 @@ test("Operational modes as a tree: TRACK holds Track 1 and 2, shows what they sh
   await page.getByRole("menuitem", { name: "Move up" }).click();
   const names = card.locator("tr.op-node-row strong");
   await expect(names).toHaveText(["TRACK", "Track 2", "Track 1"]);
+  await removeEmitter(page, e.id);
+});
+
+test("A Mode in several operational modes: under each, also added, taken out of one; an operational mode with two scans", async ({ page }) => {
+  const n = Date.now();
+  const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E Many ${n}` });
+  const g = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/ew-groups`, { name: "All" });
+  const s = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/sources`, { name: "S", source_date: "2026-01-01" });
+  const url = `/emitters/${e.id}/operational-modes`;
+  await api(page, "POST", `/emitters/${e.id}/scans`, { name: "Rotate", pattern: "circular", params: { period_s: 10 } });
+  await api(page, "POST", `/emitters/${e.id}/scans`, { name: "Sector", pattern: "sector_bi", params: { sector_deg: 90, sweep_s: 2 } });
+  const search = await api<{ id: string }>(page, "POST", url, { name: "SEARCH" });
+  const track = await api<{ id: string }>(page, "POST", url, { name: "TRACK" });
+  await api<{ id: string }>(page, "POST", url, { name: "ACQ" });
+  const line = { ...FIXED_LINE, rf_min_mhz: 9400, rf_max_mhz: 9450, pri_min_us: 100, pri_max_us: 100 };
+  await api(page, "POST", `/ew-groups/${g.id}/modes`, { source_id: s.id, name: "M1", pri_type: "fixed", line, operational_mode_ids: [search.id, track.id] });
+
+  await page.goto(`/emitters/${e.id}?tab=operational`);
+  const start = page.getByRole("button", { name: /Start editing/ });
+  if (await start.isVisible()) await start.click();
+  const card = page.getByRole("region", { name: "Operational modes" });
+
+  // Under both, each saying where else it is.
+  const rows = card.locator("tr.op-mode-row", { hasText: "M1" });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("also in TRACK");
+  await expect(rows.nth(1)).toContainText("also in SEARCH");
+
+  // Also added to ACQ: in three now, the others kept.
+  await card.getByLabel("Select M1").first().dispatchEvent("click");
+  await card.locator(".op-move-bar select").selectOption({ label: "ACQ" });
+  await card.getByRole("button", { name: "Also add", exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  // (Under ACQ, it's also in the two it was in.)
+  await expect(rows.filter({ hasText: "also in SEARCH, TRACK" })).toHaveCount(1);
+
+  // Taken out of SEARCH only.
+  await card.getByRole("button", { name: "Take M1 out of SEARCH" }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(card.getByRole("button", { name: "Take M1 out of SEARCH" })).toHaveCount(0);
+
+  // SEARCH given two scans: both shown, and the hint says the planner counts the worst.
+  await card.getByRole("button", { name: "Actions for SEARCH", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
+  const edit = page.getByRole("dialog");
+  await edit.getByLabel("Scan", { exact: true }).selectOption({ label: "Rotate (Circular)" });
+  await edit.getByLabel("Add another scan").selectOption({ label: "Sector (Sector, both ways)" });
+  await expect(edit).toContainText("counts the worst");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect(card.locator("tr.op-node-row", { hasText: "SEARCH" })).toContainText("Rotate / Sector");
   await removeEmitter(page, e.id);
 });
 

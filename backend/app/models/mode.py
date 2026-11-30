@@ -47,8 +47,10 @@ class Mode(UUIDPkMixin, TimestampMixin, Base):
     # and again (both or neither) — for the dwell planner only, not exported.
     group_pulses: Mapped[int | None] = mapped_column(Integer, nullable=True)
     group_off_ms: Mapped[float | None] = mapped_column(Numeric(12, 4), nullable=True)
-    # The radar's operational mode it's transmitted in (one of its Emitter's) —
-    # its scan comes from there unless it has its own. Not exported.
+    # The radar's operational modes it's transmitted in (its Emitter's), in
+    # order — its scans come from there unless it has its own. Not exported.
+    # operational_mode_id is the first of them (kept for what reads one).
+    operational_mode_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     operational_mode_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("operational_modes.id", ondelete="SET NULL"), nullable=True, index=True
     )

@@ -730,6 +730,14 @@ export function HelpPage() {
               with the Emitter&apos;s versions.
             </p>
             <p>
+              An operational mode can use <strong>several scans</strong>, and a Mode can be in <strong>several operational
+              modes</strong> (More options takes one or more of each). Such a Mode shows under each, tagged{" "}
+              <em>also in …</em>, with × to take it out of that one only. Tick Modes to <strong>Move</strong> them to one (out
+              of the others), <strong>Also add</strong> them to one, or <strong>Remove from</strong> one — Batch edit has the
+              same. The dwell planner plays such a Mode in every scan it can be in and counts the <strong>worst</strong>,
+              saying which (&quot;worst of 2 scans: Rotate&quot;).
+            </p>
+            <p>
               <strong>Scans</strong>, in the card above the tree, are how the antenna moves — as many as the radar has. Pick a
               pattern (circular, sector, raster, helical, spiral, Palmer, an ESA&apos;s dwells, conical and other tracking,
               or other) and the form asks for what that pattern needs, each value with a ±, and the beamwidth. It works out
