@@ -79,15 +79,39 @@ describe("a plan against the Modes", () => {
     expect(asModeCombination({ rf: { min: 1 } })).toBeNull();
   });
 
-  it("a stagger matches its steps in order — from any step only with PRI range matching on", () => {
+  it("a stagger without PRI range matching: its steps in order, from any of them (a train repeats)", () => {
     const st = { steps: [300, 400, 500] };
-    const stag = (steps: number[], rangeMatching = false) =>
-      ({ id: "s", name: "S", pri_type: "stagger", operational_mode_id: "t", line: { pri_stagger_values_us: steps, pri_range_matching: rangeMatching } }) as unknown as Mode;
+    const stag = (steps: number[]) =>
+      ({ id: "s", name: "S", pri_type: "stagger", operational_mode_id: "t", line: { pri_stagger_values_us: steps, pri_range_matching: false } }) as unknown as Mode;
     expect(coversStagger(stag([300.5, 400, 499.5]), st, 1)).toBe(true);
     expect(coversStagger(stag([300, 400, 503]), st, 1)).toBe(false);
-    expect(coversStagger(stag([400, 500, 300]), st, 1)).toBe(false);
-    expect(coversStagger(stag([400, 500, 300], true), st, 1)).toBe(true);
+    expect(coversStagger(stag([400, 500, 300]), st, 1)).toBe(true);
+    expect(coversStagger(stag([300, 500, 400]), st, 1)).toBe(false);
     expect(coversStagger(stag([300, 400]), st, 1)).toBe(false);
+  });
+
+  it("a stagger with PRI range matching: by its frame time alone, as the sensor matches it", () => {
+    // Frame time 1200 ± 10: 1190–1210 µs.
+    const rm = (steps: number[]) =>
+      ({
+        id: "r",
+        name: "R",
+        pri_type: "stagger",
+        operational_mode_id: "t",
+        line: { pri_stagger_values_us: steps, pri_range_matching: true, frame_time_us: 1200, engineered_frame_time_min_us: 1190, engineered_frame_time_max_us: 1210 },
+      }) as unknown as Mode;
+    // Other steps, other order, even another count: only the frame time counts.
+    expect(coversStagger(rm([300, 400, 500]), { steps: [600, 600] }, 1)).toBe(true);
+    expect(coversStagger(rm([300, 400, 500]), { steps: [250, 450, 500], frame_time_delta_us: 5 }, 1)).toBe(true);
+    expect(coversStagger(rm([300, 400, 500]), { steps: [250, 450, 500], frame_time_delta_us: 15 }, 1)).toBe(false);
+    expect(coversStagger(rm([300, 400, 500]), { steps: [700, 600] }, 1)).toBe(false);
+    // As the ambiguity check has it, a different PRI type tells them apart: a planned PRI
+    // value is a Fixed PRI — no stagger covers it, by its steps or its frame time.
+    const off = { ...rm([300, 400, 500]), line: { ...rm([300, 400, 500]).line!, pri_range_matching: false } } as Mode;
+    for (const m of [rm([300, 400, 500]), off]) {
+      expect(covers(m, "pri", { min: 400 })).toBe(false);
+      expect(covers(m, "pri", { min: 1195, max: 1205 })).toBe(false);
+    }
   });
 
   it("PW paired with PRI: each PRI with its own PW, not every PRI with every PW", () => {

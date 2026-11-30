@@ -765,8 +765,11 @@ export function HelpPage() {
               or more jitter ranges, in µs or % of the PRI — with <strong>Check against the Modes</strong> to leave it out of
               the check, since a Mode&apos;s nominal PRI and jitter can be set out many ways. RF, PRI and PW can each say
               how they <strong>change</strong>: pulse to pulse or group to group, in sequence or at random. In the form,
-              RF · PRI · PW come first; a long form scrolls with Save always in reach. A stagger Mode starting from another step covers a planned
-              stagger only with its PRI range matching on. The plan
+              RF · PRI · PW come first; a long form scrolls with Save always in reach. The PRI follows the ambiguity check&apos;s rules: a different PRI type tells
+              them apart (a planned PRI value is covered only by a Fixed Mode, a planned stagger only by a Stagger Mode),
+              and a stagger with its PRI range matching on is matched by its frame time alone — the planned stagger&apos;s
+              frame time inside the Mode&apos;s frame time ± delta, whatever the steps; with it off, by the same steps in
+              order, from any of them, within the step tolerance. The plan
               doesn&apos;t change the Modes; it&apos;s checked against them: each planned value is ✓ when a Mode under it
               covers it and ⚠ when none does, and every combination of values is listed with the Mode that covers it.{" "}
               <strong>Only what isn&apos;t covered</strong> shows just the gaps. With several values for a parameter,{" "}

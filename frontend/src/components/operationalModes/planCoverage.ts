@@ -1,13 +1,20 @@
 /** An operational mode's plan against the Emitter's Modes: which planned
  * values — and which combinations of them — no Mode under it covers. Pure,
  * so it can be tested on its own. A Mode covers a planned value when its
- * range, with its delta, holds the whole planned value; a planned stagger
- * when its steps match in order (each within the step tolerance) — or, with
- * the Mode's PRI range matching on, starting from any step. A jittered PRI
+ * range, with its delta, holds the whole planned value. As the ambiguity
+ * check has it, a different PRI type tells them apart: a planned PRI value
+ * (or dwell & switch) is covered only by a Fixed Mode, a planned stagger only
+ * by a Stagger Mode — matched as the sensor matches it (and as the ambiguity
+ * check compares two staggers): with its PRI range matching on, by its frame
+ * time alone — the planned stagger's frame time (its steps summed, ± its
+ * delta) inside the Mode's frame time ± frame delta, whatever the steps; with
+ * it off, by its steps — the same steps in order, each within the step
+ * tolerance, starting from any of them (a train repeats). A jittered PRI
  * is checked on its own terms (see coversJittered) — or not at all, when its
  * check is off. */
 import type { PlannedBehaviour, PlannedCombination, PlannedJitteredPri, PlannedStagger, PlannedValue } from "../../api/operationalModes";
 import type { Mode } from "../../types/domain";
+import { frameWindow } from "../intercepts/interceptMatch";
 import type { TreeNode } from "./opTree";
 
 export const PLAN_PARAMS = ["rf", "pri", "pw"] as const;
@@ -82,24 +89,45 @@ function modeRange(m: Mode, p: PlanParam): [number, number] | null {
   return null;
 }
 
-/** The Mode covers this planned value of the parameter. A stagger covers a PRI one of its steps falls in. */
+/** A stagger Mode matched by its frame time alone: its PRI range matching is on. */
+export const byFrameTime = (m: Mode) => m.pri_type === "stagger" && !!m.line?.pri_range_matching;
+
+/** The stagger Mode's frame time window, min–max µs. */
+function frameOf(m: Mode): [number, number] | null {
+  const w = m.line ? frameWindow(m.line) : null;
+  return w ? [w.min, w.max] : null;
+}
+
+/** The Mode covers this planned value of the parameter: its range, with its
+ * delta, holds it. A planned PRI value is a Fixed PRI: only a Fixed Mode
+ * covers it (a different PRI type tells them apart). */
 export function covers(m: Mode, p: PlanParam, v: PlannedValue): boolean {
-  if (p === "pri" && m.pri_type === "stagger") {
-    return (m.line?.pri_stagger_values_us ?? []).some((s) => s >= v.min - EPS && s <= hi(v) + EPS);
-  }
   const r = modeRange(m, p);
   return !!r && r[0] <= v.min + EPS && hi(v) <= r[1] + EPS;
 }
 
-/** A stagger Mode covers a planned stagger: the same steps in order, each
- * within `tol` µs — or, with its PRI range matching on, starting from any step. */
+/** A planned stagger's frame time, min–max µs: its steps summed, ± its frame-time delta. */
+export function plannedFrame(st: PlannedStagger): [number, number] {
+  const sum = st.steps.reduce((a, b) => a + b, 0);
+  const d = st.frame_time_delta_us ?? 0;
+  return [sum - d, sum + d];
+}
+
+/** A stagger Mode covers a planned stagger as the sensor matches it: with
+ * its PRI range matching on, by frame time alone — the planned frame time
+ * inside the Mode's frame time min–max, whatever the steps; with it off, the
+ * same steps in order, each within `tol` µs, starting from any of them. */
 export function coversStagger(m: Mode, st: PlannedStagger, tol: number): boolean {
   if (m.pri_type !== "stagger") return false;
+  if (byFrameTime(m)) {
+    const f = frameOf(m);
+    const [lo, h] = plannedFrame(st);
+    return !!f && f[0] <= lo + EPS && h <= f[1] + EPS;
+  }
   const steps = m.line?.pri_stagger_values_us ?? [];
   const n = st.steps.length;
   if (steps.length !== n) return false;
-  const starts = m.line?.pri_range_matching ? n : 1;
-  for (let k = 0; k < starts; k++) {
+  for (let k = 0; k < n; k++) {
     if (st.steps.every((s, i) => Math.abs(steps[(i + k) % n] - s) <= tol + EPS)) return true;
   }
   return false;
@@ -186,6 +214,14 @@ export interface PlanChip {
   covered: boolean;
   /** False: shown, but not checked against the Modes (a jittered PRI with its check off). */
   checked?: boolean;
+  /** How it's covered, when it isn't by a plain range: "by its frame time — S1 (PRI range matching)". */
+  how?: string;
+}
+
+/** Said of a PRI covered by a stagger Mode's frame time (its PRI range matching on). */
+function frameHow(modes: Mode[], ok: (m: Mode) => boolean): string | undefined {
+  const m = modes.find((x) => ok(x));
+  return m && byFrameTime(m) ? `by its frame time — ${m.name} (PRI range matching: the frame time alone)` : undefined;
 }
 
 export interface PlanCoverage {
@@ -252,6 +288,7 @@ export function planCoverage(node: TreeNode, byId: Map<string, TreeNode>, tol: n
       text: staggerText(st) + how("pri"),
       note: st.note,
       covered: modes.some((m) => coversStagger(m, st, tol) && (!pw || covers(m, "pw", pw))),
+      how: frameHow(modes, (m) => coversStagger(m, st, tol) && (!pw || covers(m, "pw", pw))),
     });
   });
   (own.pri_jittered ?? []).forEach((j, i) =>

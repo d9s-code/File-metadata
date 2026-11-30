@@ -116,7 +116,8 @@ export function sameSequence(steps: number[], modeSteps: number[], tol: (step: n
   return false;
 }
 
-function frameWindow(line: NonNullable<Mode["line"]>) {
+/** A stagger Mode's frame time as the sensor matches it: its engineered min–max (with the frame delta), else its frame time. */
+export function frameWindow(line: NonNullable<Mode["line"]>) {
   return (
     range(line.engineered_frame_time_min_us, line.engineered_frame_time_max_us) ??
     (line.frame_time_us != null ? { min: line.frame_time_us, max: line.frame_time_us } : null)

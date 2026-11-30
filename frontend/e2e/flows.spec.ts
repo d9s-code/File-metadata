@@ -768,7 +768,7 @@ test("Operational modes as containers: boxes in boxes, a Mode dragged into anoth
   await removeEmitter(page, e.id);
 });
 
-test("Plan staggers and PW paired with PRI: a stagger from another step covers only with range matching; a Stagger Mode made", async ({ page }) => {
+test("Plan staggers and PW paired with PRI, matched as the sensor does: steps from any step; with range matching, the frame time alone; a Stagger Mode made", async ({ page }) => {
   const n = Date.now();
   const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E Stagger ${n}` });
   const g = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/ew-groups`, { name: "All" });
@@ -804,17 +804,23 @@ test("Plan staggers and PW paired with PRI: a stagger from another step covers o
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(edit).toBeHidden();
 
-  // B1 starts from another step, without range matching: not covering it.
+  // B1, without range matching, is matched by its steps: 400/500/300 is 300/400/500 started from
+  // another step (a train repeats) — covered; 250/350 isn't.
   const row = card.locator("tr", { has: page.getByText("BURST", { exact: true }) });
-  await expect(row.locator(".op-planned.uncovered")).toHaveCount(2);
-  // With range matching on, it does.
+  await expect(row.locator(".op-planned.covered", { hasText: "300/400/500" })).toBeVisible();
+  await expect(row.locator(".op-planned.uncovered")).toHaveCount(1);
+  // With range matching on, by its frame time alone: other steps (600/600) with the same frame
+  // time (1200 ± 2 µs) cover 300/400/500 (1200 µs) — and still not 250/350 (600 µs).
   await api(page, "PATCH", `/ew-groups/${g.id}/modes/${b1.id}`, {
     pri_type: "stagger",
-    line: { ...stagger, pri_range_matching: true, pri_stagger_values_us: [400, 500, 300], frame_time_delta_us: 2 },
+    line: { ...stagger, pri_range_matching: true, pri_stagger_values_us: [600, 600], frame_time_delta_us: 2 },
   });
   await page.reload();
   const row2 = page.getByRole("region", { name: "Operational modes" }).locator("tr", { has: page.getByText("BURST", { exact: true }) });
-  await expect(row2.locator(".op-planned.covered", { hasText: "300/400/500" })).toBeVisible();
+  const byFrame = row2.locator(".op-planned.covered", { hasText: "300/400/500" });
+  await expect(byFrame).toBeVisible();
+  await expect(byFrame).toHaveAttribute("title", /by its frame time — B1/);
+  await expect(row2.locator(".op-planned.uncovered")).toHaveCount(1);
 
   // The other stagger, made as a Stagger Mode from the plan.
   const card2 = page.getByRole("region", { name: "Operational modes" });

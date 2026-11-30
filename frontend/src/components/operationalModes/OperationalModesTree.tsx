@@ -500,7 +500,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
             <span
               key={c.key}
               className={c.checked === false ? "op-param op-planned unchecked" : c.covered ? "op-param op-planned covered" : "op-param op-planned uncovered"}
-              title={`${c.checked === false ? "Not checked against the Modes" : c.covered ? "A Mode under it covers it" : "No Mode under it covers it"}${c.note ? ` — ${c.note}` : ""}`}
+              title={`${c.checked === false ? "Not checked against the Modes" : c.covered ? `A Mode under it covers it${c.how ? ` ${c.how}` : ""}` : "No Mode under it covers it"}${c.note ? ` — ${c.note}` : ""}`}
             >
               <span className="op-param-label">{c.label}</span> {c.text} {c.checked === false ? "(not checked)" : c.covered ? "✓" : "⚠"}
               {c.note ? " ✎" : ""}
