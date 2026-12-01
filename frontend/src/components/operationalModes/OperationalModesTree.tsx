@@ -27,6 +27,7 @@ import { PLAN_LABEL, PLAN_PARAMS, effectivePlan, planCoverage, comboText, type P
 import { useModeDefaults } from "../../state/hooks/useDwells";
 import { opsOf, scansOf } from "./links";
 import { ChipsPicker } from "../common/ChipsPicker";
+import { AutoAddDialog } from "./AutoAddDialog";
 import { PARAMS, PARAM_LABEL, alsoIn, below, buildTree, flatten, ownParams, type ParamKey, type TreeNode } from "./opTree";
 import type { EmitterScan } from "../../api/scans";
 import { useScans } from "../../state/hooks/useScans";
@@ -74,12 +75,55 @@ function Params({ values, empty }: { values: Partial<Record<ParamKey, string>>; 
   return (
     <span className="op-params">
       {keys.map((k) => (
-        <span key={k} className="op-param">
+        <span key={k} className={`op-param op-param-${k}`}>
           <span className="op-param-label">{PARAM_LABEL[k]}</span> {values[k]}
         </span>
       ))}
     </span>
   );
+}
+
+/** The parameters with a column of their own in the table, main ones first; units in the head. */
+const COLUMN_PARAMS = ["rf", "pri", "pw", "jitter"] as const satisfies readonly ParamKey[];
+const PARAM_UNIT: Record<(typeof COLUMN_PARAMS)[number], string> = { rf: "MHz", pri: "µs", pw: "µs", jitter: "µs" };
+const PARAM_TITLE: Record<(typeof COLUMN_PARAMS)[number], string> = {
+  rf: "RF, MHz — shown on the highest level where everything below agrees",
+  pri: "PRI, µs (a stagger's steps), with its type where it's shown",
+  pw: "PW, µs",
+  jitter: "Jitter, µs (Fixed PRI)",
+};
+/** "9400–9450 MHz ±5" → "9400–9450 ±5": the unit's in the column head. */
+const bare = (v: string) => v.replace(/ (MHz|µs)(?= ±|$)/, "");
+
+/** One row's parameter cells: the value shown here (bold for RF, PRI, PW), "↑" when it's
+ * as above, "varies" on an operational mode whose Modes differ (shown on each), "—" for none.
+ * `shared`: what its operational mode's Modes all share (null: in none). */
+function paramCells(here: Partial<Record<ParamKey, string>>, shared: Partial<Record<ParamKey, string>> | null, isNode = false) {
+  return COLUMN_PARAMS.map((k) => {
+    const v = here[k];
+    // Its PRI type: on an operational mode, and on a Mode when it isn't Fixed (the usual).
+    const type = k === "pri" && here.pri_type && here.pri_type !== "—" && (isNode || here.pri_type !== "Fixed") ? here.pri_type : null;
+    let body: ReactNode;
+    if (v !== undefined && v !== "—") body = <span className="op-val">{bare(v)}</span>;
+    else if (v === "—") body = <span className="op-none">—</span>;
+    else if (shared && shared[k] !== undefined)
+      body =
+        shared[k] === "—" ? (
+          <span className="op-none">—</span>
+        ) : (
+          <span className="op-up" title={`As above: ${shared[k]}`}>
+            ↑
+          </span>
+        );
+    else if (isNode) body = <span className="op-varies" title="Its Modes differ — shown on each">varies</span>;
+    else body = <span className="op-none">—</span>;
+    return (
+      <td key={k} className={`num op-param-col op-col-${k}`}>
+        {type && <span className="op-pri-type">{type}</span>}
+        {body}
+      </td>
+    );
+  });
 }
 
 /** Adding or editing one: its name, what it sits under, its scan and description. */
@@ -235,6 +279,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
   const [adding, setAdding] = useState<{ parentId: string | null } | null>(null);
   const [editing, setEditing] = useState<OperationalMode | null>(null);
   const [setting, setSetting] = useState<TreeNode | null>(null);
+  const [autoAdding, setAutoAdding] = useState(false);
   const [commentsOn, setCommentsOn] = useState<{ opId: string | null; title: string } | null>(null);
   const [onlyGaps, setOnlyGaps] = useState(false);
   // Table or containers — remembered in this browser.
@@ -328,28 +373,13 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
     }
   }
 
-  /** Takes a Mode out of one operational mode it's in, leaving the others. */
-  async function takeOut(m: Mode, node: TreeNode) {
-    setMoveError(null);
-    try {
-      await batch.mutateAsync({ mode_ids: [m.id], fields: { remove_operational_mode_id: node.op.id } });
-    } catch (err) {
-      setMoveError(err instanceof ApiRequestError ? err.message : "Couldn't take it out");
-    }
-  }
-
-  /** "Also in Search, TRACK › Track 2" — with × to take it out of this one. */
-  const alsoTag = (m: Mode, node: TreeNode | null) => {
+  /** A Mode in other operational modes too: a small "+2", where on hover (Remove from, in the selection bar, takes it out of one). */
+  const alsoMark = (m: Mode, node: TreeNode | null) => {
     const others = node ? alsoIn(m, node.op.id, byId) : [];
-    if (!others.length || !node) return null;
+    if (!others.length) return null;
     return (
-      <span className="op-also" title={`It's in ${others.length + 1} operational modes — the dwell planner counts the worst of their scans`}>
-        also in {others.join(", ")}
-        {canEdit && (
-          <button type="button" className="link-button" aria-label={`Take ${m.name} out of ${node.op.name}`} title={`Take it out of ${node.op.name} only`} onClick={() => void takeOut(m, node)}>
-            ×
-          </button>
-        )}
+      <span className="op-also" title={`Also in ${others.join(", ")}`} aria-label={`Also in ${others.length} other operational mode${others.length === 1 ? "" : "s"}`}>
+        +{others.length}
       </span>
     );
   };
@@ -399,7 +429,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
           {m.name}
         </Link>
         {text && <span className="op-chip-params">{text}</span>}
-        {alsoTag(m, node)}
+        {alsoMark(m, node)}
       </div>
     );
   };
@@ -498,13 +528,11 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
       </td>
       <td style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}>
         <Link to={`/emitters/${emitterId}?tab=modes&mode=${encodeURIComponent(m.name)}`}>{m.name}</Link>
-        {alsoTag(m, node)}
+        {alsoMark(m, node)}
       </td>
-      <td>
-        <Params values={ownParams(m, node, scanOf(m))} empty={<span className="hint-text">as above</span>} />
-      </td>
+      {paramCells(ownParams(m, node, scanOf(m)), node ? node.shared : null)}
       <td />
-      <td />
+      <td className="op-own">{ownParams(m, node, scanOf(m)).scan ?? null}</td>
       <td />
     </tr>
   );
@@ -541,15 +569,24 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
     const open = openGaps.has(node.op.id);
     return (
       <div className="op-plan">
-        <span className="op-params">
-          {cov.chips.map((c) => (
-            <span
-              key={c.key}
-              className={c.checked === false ? "op-param op-planned unchecked" : c.covered ? "op-param op-planned covered" : "op-param op-planned uncovered"}
-              title={`${c.checked === false ? "Not checked against the Modes" : c.covered ? `A Mode under it covers it${c.how ? ` ${c.how}` : ""}` : "No Mode under it covers it"}${c.note ? ` — ${c.note}` : ""}`}
-            >
-              <span className="op-param-label">{c.label}</span> {c.text} {c.checked === false ? "(not checked)" : c.covered ? "✓" : "⚠"}
-              {c.note ? " ✎" : ""}
+        <span className="op-plan-lines">
+          {[...new Set(cov.chips.map((c) => c.label))].map((label) => (
+            <span key={label} className="op-plan-line">
+              <span className="op-plan-label">{label}</span>
+              <span className="op-params">
+                {cov.chips
+                  .filter((c) => c.label === label)
+                  .map((c) => (
+                    <span
+                      key={c.key}
+                      className={c.checked === false ? "op-param op-planned unchecked" : c.covered ? "op-param op-planned covered" : "op-param op-planned uncovered"}
+                      title={`${c.checked === false ? "Not checked against the Modes" : c.covered ? `A Mode under it covers it${c.how ? ` ${c.how}` : ""}` : "No Mode under it covers it"}${c.note ? ` — ${c.note}` : ""}`}
+                    >
+                      {c.text} {c.checked === false ? "(not checked)" : c.covered ? "✓" : "⚠"}
+                      {c.note ? " ✎" : ""}
+                    </span>
+                  ))}
+              </span>
             </span>
           ))}
         </span>
@@ -637,9 +674,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
               {node.op.description ? ` · ${node.op.description}` : ""}
             </span>
           </td>
-          <td>
-            <Params values={node.shownHere} empty={node.allModes.length > 1 ? <span className="hint-text">nothing they all share</span> : null} />
-          </td>
+          {paramCells(node.shownHere, node.allModes.length ? node.shared : {}, node.allModes.length > 0)}
           <td>{planCell(node)}</td>
           <td className="num op-own">
             {scan ? (
@@ -716,6 +751,17 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
             </button>
           ))}
         </span>
+        <RequireRole minimum="editor">
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={!canEdit || !totalCombos}
+            title={!canEdit ? editTitle : !totalCombos ? "Plan an operational mode first — Modes are matched against its plan" : "Put the Modes in the operational modes whose plan they match — previewed first"}
+            onClick={() => setAutoAdding(true)}
+          >
+            Auto-add matching Modes…
+          </button>
+        </RequireRole>
         <button type="button" className="button secondary small" onClick={() => setCommentsOn({ opId: null, title: "Notes on the whole plan" })}>
           Plan notes{planNotes.total ? ` (${planNotes.total}${planNotes.open ? `, ${planNotes.open} open` : ""})` : ""}
         </button>
@@ -805,7 +851,11 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
               <tr>
                 <th className="op-select" aria-label="Select" />
                 <th>Operational mode · Mode</th>
-                <th>Parameters (its Modes)</th>
+                {COLUMN_PARAMS.map((k) => (
+                  <th key={k} className={`num op-param-col op-col-${k}`} title={PARAM_TITLE[k]}>
+                    {PARAM_LABEL[k]} <span className="op-unit">{PARAM_UNIT[k]}</span>
+                  </th>
+                ))}
                 <th>Plan</th>
                 <th>Scan · illumination, revisit</th>
                 <th className="row-actions" aria-label="Actions" />
@@ -817,7 +867,7 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
                 <>
                   <tr className="op-node-row op-unlinked">
                     <td className="op-select" />
-                    <td colSpan={5}>
+                    <td colSpan={2 + COLUMN_PARAMS.length + 2}>
                       <strong>Not in an operational mode</strong>
                       <span className="jitter-subline">
                         {unlinked.length} Mode{unlinked.length === 1 ? "" : "s"} — select them to move them under one
@@ -845,6 +895,9 @@ export function OperationalModesTree({ emitterId }: { emitterId: string }) {
             setEditing(null);
           }}
         />
+      )}
+      {autoAdding && (
+        <AutoAddDialog emitterId={emitterId} roots={roots} byId={byId} modes={modes ?? []} tol={stepTol} onClose={() => setAutoAdding(false)} />
       )}
       {setting && <SetOnModesDialog emitterId={emitterId} node={setting} byId={byId} onClose={() => setSetting(null)} />}
       {commentsOn && (

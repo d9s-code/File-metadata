@@ -253,18 +253,64 @@
   opacity: 0.85;
 }
 
-/* A Mode in several operational modes: where else it is, and × to take it out of this one only. */
+/* A Mode in other operational modes too: "+2", where on hover. */
 .op-also {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  margin-left: 0.4rem;
-  padding: 0 0.4rem;
-  border-radius: 999px;
-  font-size: 0.72rem;
+  margin-left: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.7rem;
   color: var(--muted);
-  border: 1px dashed var(--border);
+  cursor: help;
 }
-.op-also .link-button {
-  padding: 0 0.15rem;
+
+/* The parameters, a column each: the unit in the head, the value alone below it. */
+.op-tree th.op-param-col { white-space: nowrap; }
+.op-tree .op-unit { color: var(--muted); font-weight: 400; font-size: 0.75rem; }
+.op-tree td.op-param-col {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+  white-space: nowrap;
 }
+.op-tree td.op-col-rf .op-val,
+.op-tree td.op-col-pri .op-val,
+.op-tree td.op-col-pw .op-val { font-weight: 600; font-size: 0.92rem; }
+.op-tree .op-node-row td.op-param-col .op-val { color: var(--text); }
+.op-tree .op-mode-row td.op-param-col .op-val { color: var(--text); font-weight: 500; }
+.op-tree .op-up { color: var(--muted); opacity: 0.6; cursor: help; }
+.op-tree .op-none { color: var(--muted); opacity: 0.5; }
+.op-tree .op-varies { color: var(--muted); font-family: inherit; font-size: 0.75rem; font-style: italic; cursor: help; }
+.op-pri-type {
+  display: block;
+  font-family: var(--sans, inherit);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+/* In the containers: RF, PRI and PW stand out. */
+.op-param-rf, .op-param-pri, .op-param-pw { font-weight: 600; }
+.op-param-rf .op-param-label, .op-param-pri .op-param-label, .op-param-pw .op-param-label { font-weight: 400; }
+
+/* Auto-add: the Modes each operational mode would take, and what would still miss one. */
+.auto-add-dialog { max-width: 64rem; }
+.auto-add-none { padding: 0.75rem; border: 1px dashed var(--border); border-radius: 6px; }
+.auto-add-groups { display: flex; flex-direction: column; gap: 0.6rem; margin: 0.75rem 0; }
+.auto-add-group { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; }
+.auto-add-head { display: flex; align-items: center; gap: 0.5rem; flex-direction: row; }
+.auto-add-list { list-style: none; margin: 0.35rem 0 0; padding: 0 0 0 1.5rem; display: flex; flex-direction: column; gap: 0.15rem; }
+.auto-add-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.auto-add-list label { display: flex; align-items: baseline; gap: 0.5rem; flex-direction: row; min-width: 0; }
+.auto-add-mode { font-weight: 600; white-space: nowrap; }
+.auto-add-params { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.auto-add-why { font-size: 0.78rem; color: var(--muted); white-space: nowrap; cursor: help; }
+.auto-add-list li.only-above .auto-add-why { color: var(--badge-amber-fg); }
+.auto-add-missing { border-top: 1px solid var(--border); padding-top: 0.6rem; }
+.auto-add-missing-list { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.auto-add-gap { color: var(--badge-amber-fg); font-size: 0.85rem; }
+
+/* The plan, a line per parameter: its name, then its planned values. */
+.op-plan-lines { display: flex; flex-direction: column; gap: 0.2rem; }
+.op-plan-line { display: grid; grid-template-columns: 5.5rem 1fr; align-items: baseline; gap: 0.4rem; }
+.op-plan-label { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.auto-add-list label { flex: 1; }
+.auto-add-params { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
