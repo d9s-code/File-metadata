@@ -10,7 +10,7 @@ import { FilesPanel } from "../components/files/FilesPanel";
 import { useEwGroups } from "../state/hooks/useEwGroups";
 import { useSources } from "../state/hooks/useSources";
 import { useCreateEmitterNote, useDeleteEmitterNote, useEmitterNotes } from "../state/hooks/useEmitterNotes";
-import { OperationalModesTree } from "../components/operationalModes/OperationalModesTree";
+import { OperationalModesPanel } from "../components/operationalModes/OperationalModesPanel";
 import { ScansCard } from "../components/scans/ScansCard";
 import { EwGroupsTable } from "../components/ewGroups/EwGroupsTable";
 import { ElementOverview } from "../components/sources/ElementOverview";
@@ -384,7 +384,7 @@ export function EmitterEditorPage() {
       <Activity mode={tab === "operational" ? "visible" : "hidden"}>
       <div>
         <ScansCard emitterId={emitter.id} />
-        <OperationalModesTree emitterId={emitter.id} />
+        <OperationalModesPanel emitterId={emitter.id} />
       </div>
       </Activity>
 

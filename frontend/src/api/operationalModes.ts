@@ -57,6 +57,10 @@ export interface Emission {
 /** One planned value: a single value (max empty) or a min–max, with a note;
  * a dwell & switch PRI's also how long it dwells there (pulses or ms). */
 export interface PlannedValue {
+  /** A parameter several plans can use: the same id elsewhere is the same value (kept alike when changed in all). */
+  param_id?: string | null;
+  /** Its own name, if given ("Trk-PRI"); else its value names it. */
+  param_name?: string | null;
   min: number;
   max?: number | null;
   note?: string | null;
@@ -70,6 +74,10 @@ export interface PlannedValue {
 /** A planned stagger: its PRI steps in order (µs), the frame-time ± delta, a
  * note — and, paired pulse to pulse, each step's PW. */
 export interface PlannedStagger {
+  /** A parameter several plans can use: the same id elsewhere is the same value (kept alike when changed in all). */
+  param_id?: string | null;
+  /** Its own name, if given ("Trk-PRI"); else its value names it. */
+  param_name?: string | null;
   steps: number[];
   frame_time_delta_us?: number | null;
   note?: string | null;
@@ -86,6 +94,10 @@ export interface PlannedJitter {
 /** A jittered PRI: its range as seen (µs) and one or more jitter ranges —
  * checked against the Modes unless `check` is off. */
 export interface PlannedJitteredPri {
+  /** A parameter several plans can use: the same id elsewhere is the same value (kept alike when changed in all). */
+  param_id?: string | null;
+  /** Its own name, if given ("Trk-PRI"); else its value names it. */
+  param_name?: string | null;
   min: number;
   max?: number | null;
   jitter: PlannedJitter[];
@@ -180,8 +192,12 @@ const base = (emitterId: string) => `/emitters/${emitterId}/operational-modes`;
 export const operationalModesApi = {
   list: (emitterId: string) => api.get<OperationalMode[]>(base(emitterId)),
   create: (emitterId: string, input: OperationalModeInput) => api.post<OperationalMode>(base(emitterId), input),
-  update: (emitterId: string, id: string, input: Partial<OperationalModeInput>) =>
+  /** `sync_params`: linked parameters of the new plan to change in every plan that uses them ("change in all"). */
+  update: (emitterId: string, id: string, input: Partial<OperationalModeInput> & { sync_params?: string[] }) =>
     api.patch<OperationalMode>(`${base(emitterId)}/${id}`, input),
+  /** Names a linked plan parameter (null: its value names it) in every plan that uses it. */
+  renameParameter: (emitterId: string, paramId: string, name: string | null) =>
+    api.patch<OperationalMode[]>(`${base(emitterId)}/parameters/${encodeURIComponent(paramId)}`, { name }),
   delete: (emitterId: string, id: string) => api.delete<void>(`${base(emitterId)}/${id}`),
   /** One parent's operational modes, in this order. */
   order: (emitterId: string, parentId: string | null, ids: string[]) =>

@@ -1,8 +1,15 @@
 import type { OperationalModePlan, PlannedBehaviour, PlannedJitteredPri, PlannedStagger, PlannedValue } from "../../api/operationalModes";
 import { PLAN_LABEL, PLAN_PARAMS, PLAN_UNIT, behaviourText, jitteredText, staggerText, valueText, type EffectivePlan, type PlanParam } from "./planCoverage";
+import { paramLabel, type ParamKind, type PlanParameter } from "./planParams";
+
+/** Which parameter (linked from other plans or not) a row is. */
+interface Linkable {
+  paramId?: string;
+  paramName?: string;
+}
 
 /** A planned value as typed. */
-export interface PlanRow {
+export interface PlanRow extends Linkable {
   min: string;
   max: string;
   note: string;
@@ -13,7 +20,7 @@ export interface PlanRow {
   pwMax: string;
 }
 /** A planned stagger as typed. */
-export interface StaggerRow {
+export interface StaggerRow extends Linkable {
   steps: string;
   frameDelta: string;
   note: string;
@@ -27,7 +34,7 @@ export interface JitterRow {
   unit: "us" | "percent";
 }
 /** A jittered PRI as typed: its range and jitter ranges, checked against the Modes or not. */
-export interface JitteredRow {
+export interface JitteredRow extends Linkable {
   min: string;
   max: string;
   jitter: JitterRow[];
@@ -61,6 +68,11 @@ const noBehaviour = (): BehaviourDraft => ({ changes: "", order: "random" });
 const behaviourFrom = (b: PlannedBehaviour | null | undefined): BehaviourDraft =>
   b ? { changes: b.changes, order: b.order ?? "random" } : noBehaviour();
 const str = (v: number | null | undefined) => (v == null ? "" : String(v));
+const linkOf = (x: { param_id?: string | null; param_name?: string | null }): Linkable => ({
+  ...(x.param_id ? { paramId: x.param_id } : {}),
+  ...(x.param_name ? { paramName: x.param_name } : {}),
+});
+const linkOut = (r: Linkable) => ({ ...(r.paramId ? { param_id: r.paramId } : {}), ...(r.paramName ? { param_name: r.paramName } : {}) });
 /** "300/400/500" or "300, 400 500" → numbers (NaN where a part isn't one). */
 export const parseSteps = (text: string) => text.split(/[\s,/;]+/).filter(Boolean).map(Number);
 
@@ -74,12 +86,14 @@ export function draftFrom(plan: OperationalModePlan | null | undefined): PlanDra
       dwellUnit: v.dwell_ms != null ? "ms" : "pulses",
       pwMin: str(v.pw_min),
       pwMax: v.pw_max != null && v.pw_max !== v.pw_min ? String(v.pw_max) : "",
+      ...linkOf(v),
     }));
   const staggers = (plan?.pri_stagger ?? []).map((st: PlannedStagger) => ({
     steps: st.steps.join("/"),
     frameDelta: str(st.frame_time_delta_us),
     note: st.note ?? "",
     pwSteps: (st.pw_steps ?? []).join("/"),
+    ...linkOf(st),
   }));
   const jittered = (plan?.pri_jittered ?? []).map((j: PlannedJitteredPri) => ({
     min: String(j.min),
@@ -87,6 +101,7 @@ export function draftFrom(plan: OperationalModePlan | null | undefined): PlanDra
     jitter: j.jitter.map((x) => ({ min: String(x.min), max: x.max != null && x.max !== x.min ? String(x.max) : "", unit: x.unit })),
     check: j.check !== false,
     note: j.note ?? "",
+    ...linkOf(j),
   }));
   return {
     rf: rows(plan?.rf),
@@ -158,7 +173,7 @@ export function draftProblem(d: PlanDraft): string | null {
 export function draftPlan(d: PlanDraft): OperationalModePlan | null {
   const values = (k: PlanParam): PlannedValue[] =>
     d[k].map((r) => {
-      const v: PlannedValue = { min: Number(r.min) };
+      const v: PlannedValue = { ...linkOut(r), min: Number(r.min) };
       if (r.max.trim() && Number(r.max) !== v.min) v.max = Number(r.max);
       if (r.note.trim()) v.note = r.note.trim();
       if (k === "pri" && d.priKind === "dwell" && r.dwell.trim()) {
@@ -180,6 +195,7 @@ export function draftPlan(d: PlanDraft): OperationalModePlan | null {
     pri: stagger || jit ? [] : values("pri"),
     pri_jittered: jit
       ? d.jittered.map((j) => ({
+          ...linkOut(j),
           min: Number(j.min),
           ...(j.max.trim() && Number(j.max) !== Number(j.min) ? { max: Number(j.max) } : {}),
           jitter: j.jitter.map((x) => ({
@@ -197,6 +213,7 @@ export function draftPlan(d: PlanDraft): OperationalModePlan | null {
     pri_dwell_switch: d.priKind === "dwell",
     pri_stagger: stagger
       ? d.staggers.map((st) => ({
+          ...linkOut(st),
           steps: parseSteps(st.steps),
           ...(st.frameDelta.trim() ? { frame_time_delta_us: Number(st.frameDelta) } : {}),
           ...(st.note.trim() ? { note: st.note.trim() } : {}),
@@ -216,7 +233,86 @@ export function draftPlan(d: PlanDraft): OperationalModePlan | null {
  * range with one or more jitter ranges, µs or %, checked against the Modes
  * or not); PW paired with PRI pulse to pulse, each PRI (or stagger step)
  * carrying its own. A parameter left empty takes the one above it's. */
-export function PlanEditor({ draft, onChange, inherited }: { draft: PlanDraft; onChange: (d: PlanDraft) => void; inherited: EffectivePlan | null }) {
+export function PlanEditor({
+  draft,
+  onChange,
+  inherited,
+  library = [],
+  ownId = null,
+}: {
+  draft: PlanDraft;
+  onChange: (d: PlanDraft) => void;
+  inherited: EffectivePlan | null;
+  /** The parameters the Emitter's plans have — to pick from, linked. */
+  library?: PlanParameter[];
+  /** The operational mode being edited (null: a new one). */
+  ownId?: string | null;
+}) {
+  const libById = new Map(library.map((p) => [p.id, p]));
+  /** "🔗 also in Track 1, SEARCH" for a value other plans use too. */
+  const linkTag = (r: Linkable) => {
+    const p = r.paramId ? libById.get(r.paramId) : undefined;
+    const others = p ? p.usedBy.filter((o) => o.id !== ownId).map((o) => o.name) : [];
+    if (!others.length && !r.paramName) return null;
+    return (
+      <span className="plan-link" title={others.length ? `Linked: the same parameter in ${others.join(", ")} — change it in all or only here when you save` : undefined}>
+        {r.paramName ? <strong>{r.paramName}</strong> : null}
+        {others.length ? ` 🔗 ${others.length > 2 ? `${others.length} other plans` : others.join(", ")}` : ""}
+      </span>
+    );
+  };
+  /** Picks a parameter from the other plans: added here, linked. */
+  const pickFrom = (kind: ParamKind, k: PlanParam) => {
+    const inDraft = new Set(
+      [...draft.rf, ...draft.pri, ...draft.pw, ...draft.staggers, ...draft.jittered].map((r) => r.paramId).filter(Boolean),
+    );
+    const options = library.filter((p) => p.kind === kind && !inDraft.has(p.id) && p.usedBy.some((o) => o.id !== ownId));
+    if (!options.length) return null;
+    return (
+      <select
+        className="plan-pick"
+        aria-label={`Add ${PLAN_LABEL[k]} from other plans`}
+        value=""
+        onChange={(e) => {
+          const p = libById.get(e.target.value);
+          if (!p) return;
+          const link = { paramId: p.id, ...(p.name ? { paramName: p.name } : {}) };
+          const it = p.item as unknown as Record<string, unknown>;
+          if (kind === "stagger") {
+            const st = p.item as { steps: number[]; frame_time_delta_us?: number | null };
+            onChange({ ...draft, staggers: [...draft.staggers, { ...blankStagger(), steps: st.steps.join("/"), frameDelta: str(st.frame_time_delta_us), ...link }] });
+          } else if (kind === "jittered") {
+            const j = p.item as { min: number; max?: number | null; jitter: { min: number; max?: number | null; unit: "us" | "percent" }[]; check?: boolean };
+            onChange({
+              ...draft,
+              jittered: [
+                ...draft.jittered,
+                {
+                  ...blankJittered(),
+                  min: String(j.min),
+                  max: j.max != null && j.max !== j.min ? String(j.max) : "",
+                  jitter: j.jitter.map((x) => ({ min: String(x.min), max: x.max != null && x.max !== x.min ? String(x.max) : "", unit: x.unit })),
+                  check: j.check !== false,
+                  ...link,
+                },
+              ],
+            });
+          } else {
+            const min = it.min as number;
+            const max = it.max as number | null | undefined;
+            onChange({ ...draft, [k]: [...draft[k], { ...blankRow(), min: String(min), max: max != null && max !== min ? String(max) : "", ...link }] });
+          }
+        }}
+      >
+        <option value="">+ from other plans…</option>
+        {options.map((p) => (
+          <option key={p.id} value={p.id}>
+            {paramLabel(p)} — {p.usedBy.filter((o) => o.id !== ownId).map((o) => o.name).join(", ")}
+          </option>
+        ))}
+      </select>
+    );
+  };
   const setRow = (k: PlanParam, i: number, part: Partial<PlanRow>) =>
     onChange({ ...draft, [k]: draft[k].map((r, j) => (j === i ? { ...r, ...part } : r)) });
   const setStagger = (i: number, part: Partial<StaggerRow>) =>
@@ -344,13 +440,16 @@ export function PlanEditor({ draft, onChange, inherited }: { draft: PlanDraft; o
                     <input type="checkbox" checked={j.check} onChange={(e) => setJittered(i, { check: e.target.checked })} />
                     Check against the Modes
                   </label>
-                  <input
-                    className="plan-note"
-                    aria-label={`Jittered PRI ${i + 1} note`}
-                    placeholder="Note — why, where from…"
-                    value={j.note}
-                    onChange={(e) => setJittered(i, { note: e.target.value })}
-                  />
+                  <span className="plan-note-cell">
+                    {linkTag(j)}
+                    <input
+                      className="plan-note"
+                      aria-label={`Jittered PRI ${i + 1} note`}
+                      placeholder="Note — why, where from…"
+                      value={j.note}
+                      onChange={(e) => setJittered(i, { note: e.target.value })}
+                    />
+                  </span>
                   <button
                     type="button"
                     className="icon-button"
@@ -387,13 +486,16 @@ export function PlanEditor({ draft, onChange, inherited }: { draft: PlanDraft; o
                       {numberInput(`PRI ${i + 1} PW max`, r.pwMax, (v) => setRow(k, i, { pwMax: v }), "PW max")}
                     </span>
                   )}
-                  <input
-                    className="plan-note"
-                    aria-label={`${PLAN_LABEL[k]} ${i + 1} note`}
-                    placeholder="Note — why, where from…"
-                    value={r.note}
-                    onChange={(e) => setRow(k, i, { note: e.target.value })}
-                  />
+                  <span className="plan-note-cell">
+                    {linkTag(r)}
+                    <input
+                      className="plan-note"
+                      aria-label={`${PLAN_LABEL[k]} ${i + 1} note`}
+                      placeholder="Note — why, where from…"
+                      value={r.note}
+                      onChange={(e) => setRow(k, i, { note: e.target.value })}
+                    />
+                  </span>
                   <button
                     type="button"
                     className="icon-button"
@@ -422,13 +524,16 @@ export function PlanEditor({ draft, onChange, inherited }: { draft: PlanDraft; o
                       onChange={(e) => setStagger(i, { pwSteps: e.target.value })}
                     />
                   )}
-                  <input
-                    className="plan-note"
-                    aria-label={`Stagger ${i + 1} note`}
-                    placeholder="Note — why, where from…"
-                    value={st.note}
-                    onChange={(e) => setStagger(i, { note: e.target.value })}
-                  />
+                  <span className="plan-note-cell">
+                    {linkTag(st)}
+                    <input
+                      className="plan-note"
+                      aria-label={`Stagger ${i + 1} note`}
+                      placeholder="Note — why, where from…"
+                      value={st.note}
+                      onChange={(e) => setStagger(i, { note: e.target.value })}
+                    />
+                  </span>
                   <button
                     type="button"
                     className="icon-button"
@@ -454,6 +559,7 @@ export function PlanEditor({ draft, onChange, inherited }: { draft: PlanDraft; o
                 + {staggerMode ? "stagger" : jitteredMode ? "jittered PRI" : `${PLAN_LABEL[k]} value`}
               </button>
             )}
+            {!(isPw && draft.paired) && pickFrom(staggerMode ? "stagger" : jitteredMode ? "jittered" : k, k)}
           </div>
         );
       })}

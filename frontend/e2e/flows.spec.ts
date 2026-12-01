@@ -580,7 +580,8 @@ test("Scans: one added with its pattern, worked out and drawn; an operational mo
   await add.getByLabel("Name").fill("Volume search");
   await add.getByLabel("Scan").selectOption({ label: "Surveillance (Circular)" });
   await add.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(card.locator("tr", { hasText: "Volume search" })).toContainText("Surveillance · 50 ms, every 10 s");
+  // Made, it opens: its scan worked out.
+  await expect(card.getByRole("region", { name: "Operational mode Volume search" })).toContainText("Surveillance · 50 ms, every 10 s");
 
   // Linked from the Mode's More options.
   await page.goto(`/emitters/${e.id}?tab=modes`);
@@ -624,44 +625,48 @@ test("Operational modes as a tree: TRACK holds Track 1 and 2, shows what they sh
   const t1 = await api<{ id: string }>(page, "POST", url, { name: "Track 1", parent_id: track.id });
   const line = (pri: number) => ({ ...FIXED_LINE, rf_min_mhz: 9400, rf_max_mhz: 9450, pri_min_us: pri, pri_max_us: pri });
   await api(page, "POST", `/ew-groups/${g.id}/modes`, { source_id: s.id, name: "T1", pri_type: "fixed", line: line(100), operational_mode_id: t1.id });
-  await api(page, "POST", `/ew-groups/${g.id}/modes`, { source_id: s.id, name: "T2", pri_type: "fixed", line: line(120) });
+  const t2 = await api<{ id: string }>(page, "POST", `/ew-groups/${g.id}/modes`, { source_id: s.id, name: "T2", pri_type: "fixed", line: line(120) });
 
   await page.goto(`/emitters/${e.id}?tab=operational`);
   const start = page.getByRole("button", { name: /Start editing/ });
   if (await start.isVisible()) await start.click();
   const card = page.getByRole("region", { name: "Operational modes" });
 
-  // Track 2, added under TRACK from its menu.
+  const nav = card.getByRole("navigation", { name: "Operational modes list" });
+  const detail = (path: string) => card.getByRole("region", { name: `Operational mode ${path}`, exact: true });
+
+  // Track 2, added under TRACK from its menu — and opened.
+  await nav.getByRole("button", { name: "TRACK", exact: true }).click();
   await card.getByRole("button", { name: "Actions for TRACK", exact: true }).click();
   await page.getByRole("menuitem", { name: "Add under it…" }).click();
   const add = page.getByRole("dialog");
   await add.getByLabel("Name").fill("Track 2");
   await add.getByRole("button", { name: "Add", exact: true }).click();
   await expect(add).toBeHidden();
+  const track2 = detail("TRACK › Track 2");
+  await expect(track2).toBeVisible();
 
-  // T2 isn't in one yet: moved under Track 2.
-  // (Clicked as such: the floating "Editing n Emitters" box may sit over the table's corner.)
-  await card.getByLabel("Select T2").dispatchEvent("click");
-  await expect(card.getByLabel("Select T2")).toBeChecked();
-  await card.locator(".op-move-bar select").selectOption({ label: "\u2003Track 2" });
-  await card.getByRole("button", { name: "Move", exact: true }).click();
-  const trackRow = card.locator("tr", { has: page.getByText("TRACK", { exact: true }) });
-  // The RF range both share shows once, on TRACK (in its RF column, the unit in the head); their PRIs on Track 1 and 2.
-  await expect(trackRow.locator("td.op-col-rf")).toHaveText("9400–9450");
-  await expect(trackRow.locator("td.op-col-pri")).toHaveText("Fixedvaries"); // its type shared, the PRI not
-  await expect(card.locator("tr", { has: page.getByText("Track 2", { exact: true }) }).locator("td.op-col-pri")).toContainText("120");
-  await expect(card.locator("tr", { has: page.getByText("Track 2", { exact: true }) })).toContainText("from TRACK");
+  // T2 isn't in one yet: added to Track 2 from its "+ Add Mode".
+  await track2.getByLabel("Add a Mode to Track 2").selectOption(t2.id);
+  await expect(track2.getByRole("group", { name: "Modes in Track 2" })).toContainText("120");
+  await expect(nav.locator(".opnav-row", { hasText: "Track 2" })).toContainText("1");
+  await expect(track2).toContainText("Track dwell");
+  await expect(track2).toContainText("(from TRACK)");
 
   // Set on both from TRACK: a new RF max.
+  await nav.getByRole("button", { name: "TRACK", exact: true }).click();
   await card.getByRole("button", { name: "Actions for TRACK", exact: true }).click();
   await page.getByRole("menuitem", { name: /Set on its 2 Modes/ }).click();
   const set = page.getByRole("dialog");
   await set.getByLabel("RF max").fill("9460");
   await set.getByRole("button", { name: "Set 1 value" }).click();
   await expect(set).toBeHidden();
-  await expect(trackRow.locator("td.op-col-rf")).toHaveText("9400–9460");
+  await expect(detail("TRACK").locator(".opd-below")).toContainText("2 more in the ones under it");
+  await nav.getByRole("button", { name: "Track 1", exact: true }).click();
+  await expect(detail("TRACK › Track 1").getByRole("group", { name: "Modes in Track 1" })).toContainText("9400–9460");
 
   // TRACK's scan changed: Track 2 takes the new one.
+  await nav.getByRole("button", { name: "TRACK", exact: true }).click();
   await card.getByRole("button", { name: "Actions for TRACK", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit…" }).click();
   const edit = page.getByRole("dialog");
@@ -670,15 +675,14 @@ test("Operational modes as a tree: TRACK holds Track 1 and 2, shows what they sh
   await edit.getByLabel("Scan", { exact: true }).selectOption({ label: "Fast dwell (Electronic (ESA) dwell)" });
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(edit).toBeHidden();
-  const track2 = card.locator("tr", { has: page.getByText("Track 2", { exact: true }) });
+  await nav.getByRole("button", { name: "Track 2", exact: true }).click();
   await expect(track2).toContainText("Fast dwell · 2 ms, every 0.1 s");
-  await expect(track2).toContainText("from TRACK");
+  await expect(track2).toContainText("(from TRACK)");
 
   // Track 2 moved up, above Track 1.
   await card.getByRole("button", { name: "Actions for Track 2", exact: true }).click();
   await page.getByRole("menuitem", { name: "Move up" }).click();
-  const names = card.locator("tr.op-node-row strong");
-  await expect(names).toHaveText(["TRACK", "Track 2", "Track 1"]);
+  await expect(nav.locator(".opnav-name")).toHaveText(["TRACK", "Track 2", "Track 1", "Not in any"]);
   await removeEmitter(page, e.id);
 });
 
@@ -701,29 +705,38 @@ test("A Mode in several operational modes: under each, also added, taken out of 
   if (await start.isVisible()) await start.click();
   const card = page.getByRole("region", { name: "Operational modes" });
 
-  // Under both, each with a small "+1" (where else, on hover).
-  const rows = card.locator("tr.op-mode-row", { hasText: "M1" });
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator(".op-also")).toHaveText("+1");
-  await expect(rows.first().locator(".op-also")).toHaveAttribute("title", "Also in TRACK");
-  await expect(rows.nth(1).locator(".op-also")).toHaveAttribute("title", "Also in SEARCH");
+  const nav = card.getByRole("navigation", { name: "Operational modes list" });
+  const detail = (path: string) => card.getByRole("region", { name: `Operational mode ${path}`, exact: true });
 
-  // Also added to ACQ: in three now, the others kept.
-  await card.getByLabel("Select M1").first().dispatchEvent("click");
-  await card.locator(".op-move-bar select").selectOption({ label: "ACQ" });
-  await card.getByRole("button", { name: "Also add", exact: true }).click();
-  await expect(rows).toHaveCount(3);
-  await expect(card.locator(".op-also[title='Also in SEARCH, TRACK']")).toHaveCount(1);
+  // In both: in SEARCH, with a small "+1" (where else, on hover).
+  await nav.getByRole("button", { name: "SEARCH", exact: true }).click();
+  const m1 = detail("SEARCH").locator("tr.opd-row", { hasText: "M1" });
+  await expect(m1.locator(".op-also")).toHaveText("+1");
+  await expect(m1.locator(".op-also")).toHaveAttribute("title", "Also in TRACK");
+  // A click shows the rest of it.
+  await m1.getByRole("button", { name: "▸ M1", exact: true }).click();
+  await expect(detail("SEARCH").locator(".opd-more")).toContainText("Also in");
+
+  // Also added to ACQ in the Matrix: one click; the others kept.
+  await card.getByRole("button", { name: "Matrix", exact: true }).click();
+  await card.getByRole("button", { name: "Add M1 to ACQ" }).click();
+  await expect(card.getByRole("button", { name: "Take M1 out of ACQ" })).toHaveAttribute("aria-pressed", "true");
+  await expect(card.getByRole("button", { name: "Take M1 out of SEARCH" })).toBeVisible();
 
   // Taken out of SEARCH only.
-  await card.getByLabel("Select M1").first().dispatchEvent("click");
-  await card.locator(".op-move-bar select").selectOption({ label: "SEARCH" });
-  await card.getByRole("button", { name: "Remove from", exact: true }).click();
-  await expect(rows).toHaveCount(2);
-  await expect(card.locator(".op-also[title='Also in SEARCH, TRACK']")).toHaveCount(0);
-  await expect(card.locator(".op-also").first()).toHaveText("+1");
+  await card.getByRole("button", { name: "Navigator", exact: true }).click();
+  await detail("SEARCH").getByRole("button", { name: "Take M1 out of SEARCH" }).click();
+  await expect(detail("SEARCH")).toContainText("No Modes in it yet");
+  await nav.getByRole("button", { name: "TRACK", exact: true }).click();
+  await expect(detail("TRACK").locator("tr.opd-row .op-also")).toHaveAttribute("title", "Also in ACQ");
+
+  // Dragged onto SEARCH in the list: in it again, the others kept.
+  await detail("TRACK").locator("tr.opd-row", { hasText: "M1" }).dragTo(nav.locator(".opnav-row", { hasText: "SEARCH" }));
+  await expect(nav.locator(".opnav-row", { hasText: "SEARCH" }).locator(".opnav-count")).toHaveText("1");
+  await expect(detail("TRACK").locator("tr.opd-row .op-also")).toHaveText("+2");
 
   // SEARCH given two scans: both shown, and the hint says the planner counts the worst.
+  await nav.getByRole("button", { name: "SEARCH", exact: true }).click();
   await card.getByRole("button", { name: "Actions for SEARCH", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit…" }).click();
   const edit = page.getByRole("dialog");
@@ -732,7 +745,62 @@ test("A Mode in several operational modes: under each, also added, taken out of 
   await expect(edit).toContainText("counts the worst");
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(edit).toBeHidden();
-  await expect(card.locator("tr.op-node-row", { hasText: "SEARCH" })).toContainText("Rotate / Sector");
+  await expect(detail("SEARCH").getByRole("group", { name: "Scan and emission" })).toContainText(/Rotate .* \/ Sector/);
+  await removeEmitter(page, e.id);
+});
+
+test("Linked plan parameters: a value picked from another plan, changed in all, named once", async ({ page }) => {
+  const n = Date.now();
+  const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E Params ${n}` });
+  const url = `/emitters/${e.id}/operational-modes`;
+  await api(page, "POST", url, { name: "ALPHA", plan: { pri: [{ min: 100 }] } });
+  await api(page, "POST", url, { name: "BRAVO" });
+
+  await page.goto(`/emitters/${e.id}?tab=operational`);
+  const start = page.getByRole("button", { name: /Start editing/ });
+  if (await start.isVisible()) await start.click();
+  const card = page.getByRole("region", { name: "Operational modes" });
+  const nav = card.getByRole("navigation", { name: "Operational modes list" });
+
+  // BRAVO takes ALPHA's 100 µs in one pick: linked (🔗).
+  await nav.getByRole("button", { name: "BRAVO", exact: true }).click();
+  const bravo = card.getByRole("region", { name: "Operational mode BRAVO" });
+  await bravo.getByLabel("Add PRI from other plans to BRAVO").selectOption({ label: "100 µs — ALPHA" });
+  await expect(bravo.locator(".opd-chip", { hasText: "100 µs" }).locator(".opd-link")).toHaveText("🔗1");
+
+  // ALPHA's changed to 105 µs, "in all": BRAVO's too.
+  await nav.getByRole("button", { name: "ALPHA", exact: true }).click();
+  await card.getByRole("button", { name: "Edit…" }).click();
+  const edit = page.getByRole("dialog");
+  await expect(edit.locator(".plan-link")).toContainText("BRAVO");
+  await edit.getByLabel("PRI 1 min").fill("105");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(edit.getByRole("alertdialog", { name: "Linked values changed" })).toContainText("100 µs → 105 µs");
+  await edit.getByRole("button", { name: "Change in all" }).click();
+  await expect(edit).toBeHidden();
+  await nav.getByRole("button", { name: "BRAVO", exact: true }).click();
+  await expect(bravo.locator(".opd-chip", { hasText: "105 µs" })).toBeVisible();
+
+  // Named once in the list of parameters: the name shows in both; picked, both light up.
+  const params = card.getByRole("region", { name: "Plan parameters" });
+  await params.getByRole("button", { name: "Name 105 µs" }).click();
+  const rename = page.getByRole("dialog");
+  await rename.getByRole("textbox").fill("Trk-PRI");
+  await rename.getByRole("button", { name: "Rename" }).click();
+  await expect(rename).toBeHidden();
+  await expect(bravo.locator(".opd-chip", { hasText: "105 µs" })).toContainText("Trk-PRI");
+  await params.getByRole("button", { name: /Trk-PRI/ }).click();
+  await expect(nav.locator(".opnav-row.lit")).toHaveCount(2);
+
+  // Changed in BRAVO only: its own now — ALPHA keeps 105 µs.
+  await card.getByRole("button", { name: "Edit…" }).click();
+  await edit.getByLabel("PRI 1 min").fill("110");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await edit.getByRole("button", { name: "Only here" }).click();
+  await expect(edit).toBeHidden();
+  await expect(bravo.locator(".opd-chip", { hasText: "110 µs" })).toBeVisible();
+  await nav.getByRole("button", { name: "ALPHA", exact: true }).click();
+  await expect(card.getByRole("region", { name: "Operational mode ALPHA" }).locator(".opd-chip", { hasText: "105 µs" })).toBeVisible();
   await removeEmitter(page, e.id);
 });
 
@@ -771,8 +839,12 @@ test("Auto-add: the Modes matching each operational mode's plan, previewed with 
   await dialog.getByLabel("Add A to TRACK › Track 1").check();
   await dialog.getByRole("button", { name: "Add 2 links (2 Modes)" }).click();
   await expect(dialog).toBeHidden();
-  await expect(card.locator("tr", { has: page.getByText("Track 1", { exact: true }) })).toContainText("1 Mode");
-  await expect(card.locator("tr.op-mode-row", { hasText: "B" })).toHaveCount(1);
+  const nav = card.getByRole("navigation", { name: "Operational modes list" });
+  await expect(nav.locator(".opnav-row", { hasText: "Track 1" }).locator(".opnav-count")).toHaveText("1");
+  await nav.getByRole("button", { name: "Track 2", exact: true }).click();
+  await expect(card.getByRole("group", { name: "Modes in Track 2" })).toContainText("B");
+  // What's still missing, in Track 2: its 150 µs.
+  await expect(card.getByRole("group", { name: "Missing a Mode" })).toContainText("PRI 150 µs");
   await expect(card).toContainText("Plan: 4 combinations across 3 operational modes — 1 not covered by a Mode");
   await removeEmitter(page, e.id);
 });
@@ -812,8 +884,8 @@ test("Plan: an operational mode's planned values, what its Modes don't cover, th
 
   // 120 µs isn't covered by a Mode: flagged.
   await expect(card).toContainText("Plan: 2 combinations across 1 operational mode — 1 not covered by a Mode");
-  const trackRow = card.locator("tr", { has: page.getByText("TRACK", { exact: true }) });
-  await expect(trackRow.locator(".op-planned.uncovered")).toContainText("120 µs");
+  await expect(card.locator(".opd-chip.warn")).toContainText("120 µs");
+  await expect(card.getByRole("group", { name: "Missing a Mode" })).toContainText("PRI 120 µs");
 
   // Set on its Modes: from the plan, the one missing is made.
   await card.getByRole("button", { name: "Actions for TRACK", exact: true }).click();
@@ -837,7 +909,7 @@ test("Plan: an operational mode's planned values, what its Modes don't cover, th
   await removeEmitter(page, e.id);
 });
 
-test("Operational modes as containers: boxes in boxes, a Mode dragged into another", async ({ page }) => {
+test("Operational modes navigator: a Mode in none dragged into one; what's open is remembered", async ({ page }) => {
   const n = Date.now();
   const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E Boxes ${n}` });
   const g = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/ew-groups`, { name: "All" });
@@ -851,18 +923,18 @@ test("Operational modes as containers: boxes in boxes, a Mode dragged into anoth
   const start = page.getByRole("button", { name: /Start editing/ });
   if (await start.isVisible()) await start.click();
   const card = page.getByRole("region", { name: "Operational modes" });
-  await card.getByRole("button", { name: "Containers" }).click();
-  const outer = card.getByRole("group", { name: "Operational mode TRACK", exact: true });
-  const inner = outer.getByRole("group", { name: "Operational mode TRACK › Track 1" });
-  await expect(inner).toBeVisible();
-  await expect(card.getByRole("group", { name: "Not in an operational mode" })).toContainText("Loose");
-
-  await card.locator(".op-chip", { hasText: "Loose" }).dragTo(inner);
-  await expect(inner.locator(".op-chip", { hasText: "Loose" })).toBeVisible();
-  await expect(outer).toContainText("1 Mode");
-  // The choice is remembered.
+  const nav = card.getByRole("navigation", { name: "Operational modes list" });
+  await nav.getByRole("button", { name: "Not in any", exact: true }).click();
+  const none = card.getByRole("region", { name: "Not in any operational mode" });
+  await expect(none).toContainText("Loose");
+  // Dragged onto Track 1 in the list: in it.
+  await none.locator("tr", { hasText: "Loose" }).dragTo(nav.locator(".opnav-row", { hasText: "Track 1" }));
+  await expect(none).toContainText("Every Mode is in an operational mode");
+  await expect(nav.locator(".opnav-row", { hasText: "TRACK" }).first().locator(".opnav-count")).toHaveText("1");
+  // Which one is open, and the view, are remembered.
+  await nav.getByRole("button", { name: "Track 1", exact: true }).click();
   await page.reload();
-  await expect(page.getByRole("region", { name: "Operational modes" }).locator(".op-boxes")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Operational mode TRACK › Track 1" })).toContainText("Loose");
   await removeEmitter(page, e.id);
 });
 
@@ -883,7 +955,7 @@ test("Plan staggers and PW paired with PRI, matched as the sensor does: steps fr
   const start = page.getByRole("button", { name: /Start editing/ });
   if (await start.isVisible()) await start.click();
   const card = page.getByRole("region", { name: "Operational modes" });
-  if (await card.getByRole("button", { name: "Table" }).isVisible()) await card.getByRole("button", { name: "Table" }).click();
+  await card.getByRole("navigation", { name: "Operational modes list" }).getByRole("button", { name: "BURST", exact: true }).click();
 
   // Plan a stagger with a PW per step, in the editor.
   await card.getByRole("button", { name: "Actions for BURST", exact: true }).click();
@@ -904,9 +976,9 @@ test("Plan staggers and PW paired with PRI, matched as the sensor does: steps fr
 
   // B1, without range matching, is matched by its steps: 400/500/300 is 300/400/500 started from
   // another step (a train repeats) — covered; 250/350 isn't.
-  const row = card.locator("tr", { has: page.getByText("BURST", { exact: true }) });
-  await expect(row.locator(".op-planned.covered", { hasText: "300/400/500" })).toBeVisible();
-  await expect(row.locator(".op-planned.uncovered")).toHaveCount(1);
+  const row = card.getByRole("group", { name: "Plan" });
+  await expect(row.locator(".opd-chip.ok", { hasText: "300/400/500" })).toBeVisible();
+  await expect(row.locator(".opd-chip.warn")).toHaveCount(1);
   // With range matching on, by its frame time alone: other steps (600/600) with the same frame
   // time (1200 ± 2 µs) cover 300/400/500 (1200 µs) — and still not 250/350 (600 µs).
   await api(page, "PATCH", `/ew-groups/${g.id}/modes/${b1.id}`, {
@@ -914,11 +986,11 @@ test("Plan staggers and PW paired with PRI, matched as the sensor does: steps fr
     line: { ...stagger, pri_range_matching: true, pri_stagger_values_us: [600, 600], frame_time_delta_us: 2 },
   });
   await page.reload();
-  const row2 = page.getByRole("region", { name: "Operational modes" }).locator("tr", { has: page.getByText("BURST", { exact: true }) });
-  const byFrame = row2.locator(".op-planned.covered", { hasText: "300/400/500" });
+  const row2 = page.getByRole("region", { name: "Operational modes" }).getByRole("group", { name: "Plan" });
+  const byFrame = row2.locator(".opd-chip.ok", { hasText: "300/400/500" });
   await expect(byFrame).toBeVisible();
   await expect(byFrame).toHaveAttribute("title", /by its frame time — B1/);
-  await expect(row2.locator(".op-planned.uncovered")).toHaveCount(1);
+  await expect(row2.locator(".opd-chip.warn")).toHaveCount(1);
 
   // The other stagger, made as a Stagger Mode from the plan.
   const card2 = page.getByRole("region", { name: "Operational modes" });
@@ -976,7 +1048,7 @@ test("Pulse groups and timelines: a Mode in groups drawn, an operational mode's 
   await expect(add.getByRole("img", { name: "The operational mode's timeline" })).toBeVisible();
   await add.getByRole("button", { name: "Add", exact: true }).click();
   await expect(add).toBeHidden();
-  await expect(card.locator("tr", { hasText: "TRACK" })).toContainText("timeline of 2 steps");
+  await expect(card.getByRole("region", { name: "Operational mode TRACK" })).toContainText("timeline of 2 steps");
   const op = (await api<{ id: string; name: string }[]>(page, "GET", `/emitters/${e.id}/operational-modes`))[0];
   await api(page, "PATCH", `/ew-groups/${g.id}/modes/${a.id}`, { operational_mode_id: op.id });
 
@@ -1237,9 +1309,11 @@ test("Operational mode: a jittered PRI (µs and %), not checked against the Mode
   await expect(edit.getByRole("button", { name: "Save", exact: true })).toBeInViewport();
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(edit).toBeHidden();
-  await expect(card.locator(".op-plan-line", { hasText: "PRI jittered" })).toContainText("990–1010 µs, jitter 2–5 µs / 1 %");
+  await expect(card.locator(".opd-line", { hasText: "PRI" })).toContainText("990–1010 µs, jitter 2–5 µs / 1 %");
   await expect(card).toContainText("(not checked)");
-  await expect(card.locator(".op-plan-line", { hasText: "RF" }).first()).toContainText("9400–9500 MHz · pulse to pulse, at random");
+  const rf = card.locator(".opd-line", { hasText: "RF" }).first();
+  await expect(rf).toContainText("9400–9500 MHz");
+  await expect(rf).toContainText("pulse to pulse, at random");
 
   // Discard on an MDF: a pin not saved, put back.
   const p = await api<{ id: string }>(page, "POST", "/platforms", { name: `E2E Discard Ship ${n}` });

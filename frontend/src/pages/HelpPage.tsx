@@ -719,30 +719,33 @@ export function HelpPage() {
               <strong>delta</strong>, or a stagger sequence for PRI).
             </p>
             <p>
-              <strong>Operational modes</strong> have their own tab: the radar as a tree — <strong>TRACK</strong> holding Track
-              1, 2 and 3, <strong>SEARCH</strong> holding volume and horizon search — with each Mode under the one it&apos;s
-              transmitted in. A value every Mode below agrees on shows once, on the highest level where they do (the RF
-              range Track 1–3 share, on TRACK); what differs shows lower down (the PRI of Track 2 and of Track 3). Each
-              row&apos;s <strong>⋯</strong> adds one under it, moves it up or down among its siblings, edits or deletes it, and{" "}
-              <strong>Set on its Modes</strong> writes RF, PW, PRI, jitter or stagger steps to every Mode under it at once. Tick Modes to <strong>Move</strong> them to another.
-              An operational mode&apos;s <strong>scan</strong> goes to its Modes in the dwell planner, and to the ones below
-              it that have none — a Mode&apos;s own scan (More options) still wins. The Modes stay what&apos;s exported; saved
-              with the Emitter&apos;s versions.
+              <strong>Operational modes</strong> have their own tab. The <strong>Navigator</strong> lists them on the left as a
+              tree (TRACK holding Track 1, 2, 3), each with a dot — green: its Modes cover its plan; amber: something planned
+              has no Mode — and how many Modes it has, with a search and <em>⚠ Missing a Mode</em>. Click one to see it in
+              full on the right: its plan (✓/⚠ on each value), scan, its Modes (RF, PRI, PW — click a Mode for the rest),
+              the Modes that fit its plan but aren&apos;t in it, and what no Mode covers yet. Drag a Mode onto one on the left
+              to add it there too. <strong>Matrix</strong> shows every Mode against every operational mode — click a cell to
+              link or unlink; a dashed + fits the plan. <strong>Set on its Modes</strong> writes a value to every Mode under one;
+              ⋯ adds one under it, moves it up or down, deletes it. The Modes stay what&apos;s exported.
             </p>
             <p>
               An operational mode can use <strong>several scans</strong>, and a Mode can be in <strong>several operational
               modes</strong> (More options takes one or more of each). Such a Mode shows under each, with a small{" "}
-              <em>+2</em> (where else, on hover). Tick Modes to <strong>Move</strong> them to one (out
-              of the others), <strong>Also add</strong> them to one, or <strong>Remove from</strong> one — Batch edit has the
-              same. The dwell planner plays such a Mode in every scan it can be in and counts the <strong>worst</strong>,
+              <em>+2</em> (where else, on hover). <strong>Remove</strong> takes it out of the open one only; Batch edit can{" "}
+              <strong>Move</strong>, <strong>Also add</strong> or <strong>Remove from</strong> many at once. The dwell planner plays such a Mode in every scan it can be in and counts the <strong>worst</strong>,
               saying which (&quot;worst of 2 scans: Rotate&quot;).
+            </p>
+            <p>
+              Every value you plan is a <strong>parameter</strong> other plans can use: pick it with{" "}
+              <em>+ from other plans…</em> (or <em>+ PRI ▾</em> on the open one) and they&apos;re linked 🔗. Change it in one
+              plan and saving asks <strong>Change in all</strong> or <strong>Only here</strong>. Name one (✎) under{" "}
+              <em>Plan parameters</em>; click one to light up where it&apos;s used.
             </p>
             <p>
               <strong>Auto-add matching Modes…</strong> puts each Mode in the operational modes whose plan it matches (it covers
               one of its combinations, as the Plan column ticks them) — several if it matches several, the deepest that match.
               A preview comes first: each operational mode with the Modes it would take, to untick, and which would{" "}
-              <strong>still miss a Mode</strong> afterwards. In the table, RF, PRI, PW and Jitter each have a column (the unit in
-              the head); ↑ means as above, <em>varies</em> that its Modes differ.
+              <strong>still miss a Mode</strong> afterwards. In the table, The open one&apos;s Modes show RF, PRI and PW (the unit in the head).
             </p>
             <p>
               <strong>Scans</strong>, in the card above the tree, are how the antenna moves — as many as the radar has. Pick a

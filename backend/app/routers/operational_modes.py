@@ -28,7 +28,9 @@ from app.schemas.operational_mode import (
     OperationalModeOut,
     OperationalModeSetValues,
     OperationalModeUpdate,
+    PlanParameterRename,
 )
+from app.services import plan_params
 from app.services.audit_service import apply_and_diff, record_audit, snapshot
 from app.services.mode_batch_service import apply_batch_edit, plan_batch_edit
 from app.services.links import any_of, operational_modes_of, set_operational_modes
@@ -165,7 +167,7 @@ def create_operational_mode(
 ) -> OperationalMode:
     _emitter_or_404(db, emitter_id)
     data = payload.model_dump()
-    data["plan"] = payload.plan.stored() if payload.plan else None
+    data["plan"] = plan_params.split_diverged(db, emitter_id, None, payload.plan.stored() if payload.plan else None, [])
     data["emission"] = _emission(db, emitter_id, payload.emission)
     _check_parent(db, emitter_id, data["parent_id"])
     listed(data, "scan_id", "scan_ids")
@@ -201,8 +203,11 @@ def update_operational_mode(
 ) -> OperationalMode:
     row = _get_or_404(db, emitter_id, operational_mode_id)
     data = payload.model_dump(exclude_unset=True)
+    sync_params = data.pop("sync_params", None) or []
     if "plan" in data:
-        data["plan"] = payload.plan.stored() if payload.plan else None
+        data["plan"] = plan_params.split_diverged(
+            db, emitter_id, row.id, payload.plan.stored() if payload.plan else None, sync_params
+        )
     if "emission" in data:
         data["emission"] = _emission(db, emitter_id, payload.emission)
     parent_id = data.get("parent_id", row.parent_id)
@@ -235,9 +240,35 @@ def update_operational_mode(
         changes=changes,
         emitter_id=emitter_id,
     )
+    if sync_params and "plan" in data:
+        db.flush()
+        try:
+            plan_params.sync(db, emitter_id, row, sync_params, user.id)
+        except HTTPException:
+            db.rollback()  # all or nothing: not here either
+            raise
     db.commit()
     db.refresh(row)
     return _with_count(db, row)
+
+
+@router.patch("/parameters/{param_id}", response_model=list[OperationalModeOut], dependencies=[Depends(verify_csrf)])
+def rename_plan_parameter(
+    emitter_id: UUID,
+    param_id: str,
+    payload: PlanParameterRename,
+    db: Session = Depends(get_db),
+    user=Depends(require_emitter_checkout()),
+) -> list[OperationalMode]:
+    """Names a linked plan parameter (or takes its name off) in every plan that uses it."""
+    _emitter_or_404(db, emitter_id)
+    try:
+        plan_params.rename(db, emitter_id, param_id, payload.name, user.id)
+    except HTTPException:
+        db.rollback()
+        raise
+    db.commit()
+    return [_with_count(db, r) for r in db.query(OperationalMode).filter(OperationalMode.emitter_id == emitter_id)]
 
 
 @router.delete("/{operational_mode_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(verify_csrf)])

@@ -15,7 +15,8 @@ def test_a_plan_with_several_values_and_a_dwell_and_switch(editor_client):
         "pw": [{"min": 1}, {"min": 2}],
     }
     track = editor_client.post(url, json={"name": "TRACK", "plan": plan}).json()
-    assert track["plan"]["pri"][0] == {"min": 100, "dwell_pulses": 64}
+    # (Each value also gets its param_id: it can be linked from other plans.)
+    assert {k: v for k, v in track["plan"]["pri"][0].items() if k != "param_id"} == {"min": 100, "dwell_pulses": 64}
     assert track["plan"]["rf"][0]["note"] == "datasheet"
     bad = [
         {"pri": [{"min": 100}], "pri_dwell_switch": True},  # one PRI isn't a dwell & switch

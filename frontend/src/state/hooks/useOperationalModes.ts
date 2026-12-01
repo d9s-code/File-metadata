@@ -40,8 +40,17 @@ export function useCreateOperationalMode(emitterId: string) {
 export function useUpdateOperationalMode(emitterId: string) {
   const invalidate = useInvalidate(emitterId);
   return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: Partial<OperationalModeInput> }) =>
+    mutationFn: ({ id, input }: { id: string; input: Partial<OperationalModeInput> & { sync_params?: string[] } }) =>
       operationalModesApi.update(emitterId, id, input),
+    onSuccess: invalidate,
+  });
+}
+
+/** Names a linked plan parameter in every plan that uses it. */
+export function useRenamePlanParameter(emitterId: string) {
+  const invalidate = useInvalidate(emitterId);
+  return useMutation({
+    mutationFn: ({ paramId, name }: { paramId: string; name: string | null }) => operationalModesApi.renameParameter(emitterId, paramId, name),
     onSuccess: invalidate,
   });
 }

@@ -8,8 +8,20 @@ MAX_TIMELINE_ITEMS = 64
 
 MAX_PLANNED_VALUES = 64
 
+PARAM_ID = r"^[A-Za-z0-9_-]{1,40}$"
 
-class PlannedValue(BaseModel):
+
+class Linked(BaseModel):
+    """A planned value that can be a parameter shared by several plans: the
+    same param_id in another plan is the same value, kept alike when it's
+    changed in all (see services/plan_params). param_name: its own name, if
+    given ("Trk-PRI"); else its value names it. Never exported."""
+
+    param_id: str | None = Field(default=None, pattern=PARAM_ID)
+    param_name: str | None = Field(default=None, max_length=60)
+
+
+class PlannedValue(Linked):
     """One planned value of a parameter: a single value or a min–max, with a
     note — and, for a dwell & switch PRI, how long it dwells there: pulses or
     ms, not both."""
@@ -37,7 +49,7 @@ class PlannedValue(BaseModel):
 Step = Annotated[float, Field(gt=0)]
 
 
-class PlannedStagger(BaseModel):
+class PlannedStagger(Linked):
     """A planned stagger: its PRI steps in order (µs), the frame-time ± delta,
     a note — and, paired pulse to pulse, each step's PW."""
 
@@ -70,7 +82,7 @@ class PlannedJitter(BaseModel):
         return self
 
 
-class PlannedJitteredPri(BaseModel):
+class PlannedJitteredPri(Linked):
     """A jittered PRI: the PRI's range as seen (min–max, µs) and one or more
     jitter ranges (µs or %) — defined on its own terms, not as a Mode's
     nominal-plus-jitter. `check`: whether it's checked against the Modes
@@ -234,6 +246,15 @@ class OperationalModeUpdate(BaseModel):
     sort_order: int | None = None
     # Replaces its plan (null or empty: nothing planned here).
     plan: OperationalModePlan | None = None
+    # Linked parameters of the new plan whose value (and name) to set in every
+    # other plan that uses them too — "change in all"; the rest change here only.
+    sync_params: list[str] = Field(default_factory=list, max_length=MAX_PLANNED_VALUES)
+
+
+class PlanParameterRename(BaseModel):
+    """A linked parameter's own name, in every plan that uses it (null or "": its value names it)."""
+
+    name: str | None = Field(default=None, max_length=60)
 
 
 class OperationalModeOut(BaseModel):

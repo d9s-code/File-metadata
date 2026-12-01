@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import ElementType, ElementVariant, EmitterStatus, PriType
 from app.models.emitter import Emitter
 from app.models.emitter_scan import EmitterScan
+from app.services.plan_params import with_ids
 from app.services.links import any_of, operational_modes_of, scans_of, set_operational_modes, set_scans
 from app.models.ew_group import EwGroup
 from app.models.mode import (
@@ -233,7 +234,7 @@ def _reconcile_operational_modes(db: Session, emitter: Emitter, snaps: list[dict
         row.description = o_snap.get("description")
         set_scans(row, [x for x in (_existing(db, EmitterScan, i) for i in scans_of(o_snap)) if x])
         row.emission = o_snap.get("emission")
-        row.plan = o_snap.get("plan")
+        row.plan = with_ids(o_snap.get("plan"))
         row.sort_order = o_snap.get("sort_order", 0)
     db.flush()
     # Parents once every one of them exists.
@@ -432,7 +433,7 @@ def build_forked_emitter(db: Session, *, source_snapshot: dict, new_name: str, c
             name=o_snap["name"],
             description=o_snap.get("description"),
             emission=o_snap.get("emission"),
-            plan=o_snap.get("plan"),
+            plan=with_ids(o_snap.get("plan")),
             sort_order=o_snap.get("sort_order", 0),
         )
         set_scans(row, [scan_id_map[x] for x in scans_of(o_snap) if x in scan_id_map])
