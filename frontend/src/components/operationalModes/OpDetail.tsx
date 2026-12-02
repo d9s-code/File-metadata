@@ -22,6 +22,17 @@ const LINE_OF: Record<ParamKind, PlanParam> = { rf: "rf", pri: "pri", stagger: "
 const bare = (v: string) => v.replace(/ (MHz|µs)(?= ±|$)/, "");
 const SHOWN_GAPS = 6;
 
+/** "9400–9450 MHz": the number large, the unit small after it. */
+function ValueText({ text }: { text: string }) {
+  const m = text.match(/^(.*?)( (?:MHz|µs))$/);
+  return (
+    <span className="opd-value">
+      <span className="opd-num">{m ? m[1] : text}</span>
+      {m && <span className="opd-unit">{m[2]}</span>}
+    </span>
+  );
+}
+
 export interface DetailActions {
   onEdit: () => void;
   onSetOnModes: () => void;
@@ -174,20 +185,34 @@ export function OpDetail({
       </div>
       {op.description && <p className="opd-description">{op.description}</p>}
 
-      <div className="opd-boxes">
-        <div className="opd-box" aria-label="Plan" role="group">
-          <h4>
-            Plan <span className="hint-text">— what its Modes should cover</span>
-          </h4>
+      <div className="opd-params" aria-label="Plan" role="group">
           {lines.map(({ param, label }) => {
             const mine = own.filter((x) => LINE_OF[x.kind] === param);
             const from = plan.from[param];
             const inherited = !mine.length && from && from !== op.name;
             const picks = canEdit ? pickable(param) : [];
             const paired = param === "pw" && plan.paired;
+            const states = mine.map(({ key, item }) => {
+              const c = cov?.chips.find((x) => x.key === `${CHIP_KEY[key]}${indexIn(key, item)}`);
+              return c?.checked === false ? "unchecked" : c?.covered ? "ok" : "warn";
+            });
+            const cardState = !mine.length ? (inherited ? "inherited" : "empty") : states.includes("warn") ? "warn" : "ok";
+            const behaviour = mine.length > 0 && op.plan?.[`${param}_behaviour`] ? behaviourText(op.plan[`${param}_behaviour`]).replace(" · ", "") : null;
             return (
-              <div key={param} className="opd-line">
-                <span className="opd-label">{label}</span>
+              <div key={param} className={`opd-line opd-param-card ${cardState}`}>
+                <div className="opd-param-head">
+                  <span className="opd-param-name">{label}</span>
+                  <span className="opd-param-unit">{param === "rf" ? "MHz" : "µs"}</span>
+                  <span className="opd-grow" />
+                  {param === "pri" && op.plan?.pri_dwell_switch && <span className="opd-param-how">dwell &amp; switch</span>}
+                  {behaviour && <span className="opd-param-how">{behaviour}</span>}
+                  {mine.length > 0 && (
+                    <span className={`opd-param-count ${cardState}`}>
+                      {states.filter((x) => x === "ok").length}/{mine.length}
+                      {cardState === "warn" ? " ⚠" : " ✓"}
+                    </span>
+                  )}
+                </div>
                 <span className="opd-values">
                   {mine.map(({ key, kind, item }) => {
                     const i = indexIn(key, item);
@@ -209,7 +234,7 @@ export function OpDetail({
                       >
                         {kind === "stagger" || kind === "jittered" ? <span className="opd-kind">{KIND_LABEL[kind].replace("PRI ", "")}</span> : null}
                         {item.param_name && <strong>{item.param_name} </strong>}
-                        <span className="mono">{itemText(kind, item)}</span>
+                        <ValueText text={itemText(kind, item)} />
                         <span className="opd-state">{state === "unchecked" ? " (not checked)" : state === "ok" ? " ✓" : " ⚠"}</span>
                         {others.length > 0 && <span className="opd-link">🔗{others.length}</span>}
                         {item.note && <span className="opd-note">✎</span>}
@@ -224,17 +249,20 @@ export function OpDetail({
                   {paired && <span className="hint-text">with each PRI</span>}
                   {inherited && (
                     <span className="opd-inherited">
-                      {param === "pri" && plan.staggers.length
-                        ? plan.staggers.map((s) => itemText("stagger", s)).join(" · ")
+                      {(param === "pri" && plan.staggers.length
+                        ? plan.staggers.map((s) => itemText("stagger", s))
                         : param === "pri" && plan.jittered.length
-                          ? plan.jittered.map((j) => itemText("jittered", j)).join(" · ")
-                          : (plan.values[param] ?? []).map((v) => itemText(param, v)).join(" · ")}{" "}
-                      <span className="hint-text">from {from}</span>
+                          ? plan.jittered.map((j) => itemText("jittered", j))
+                          : (plan.values[param] ?? []).map((v) => itemText(param, v))
+                      ).map((t, k) => (
+                        <span key={k} className="opd-inherited-value">
+                          <ValueText text={t} />
+                        </span>
+                      ))}
+                      <span className="opd-from">↑ from {from}</span>
                     </span>
                   )}
-                  {!mine.length && !inherited && !paired && <span className="hint-text">none planned</span>}
-                  {mine.length > 0 && op.plan?.[`${param}_behaviour`] && <span className="hint-text">{behaviourText(op.plan[`${param}_behaviour`]).replace(" · ", "")}</span>}
-                  {param === "pri" && op.plan?.pri_dwell_switch && <span className="hint-text">dwell &amp; switch</span>}
+                  {!mine.length && !inherited && !paired && <span className="opd-none-planned">none planned</span>}
                   {picks.length > 0 && (
                     <select className="opd-pick" aria-label={`Add ${label} from other plans to ${op.name}`} value="" onChange={(e) => {
                       const p = libById.get(e.target.value);
@@ -253,22 +281,21 @@ export function OpDetail({
               </div>
             );
           })}
-          {cov && cov.combos.length > 0 && <p className="hint-text opd-combos-note">{cov.combos.length} combinations of RF × PRI × PW — a Mode covers one when it holds all three.</p>}
-        </div>
-        <div className="opd-box" aria-label="Scan and emission" role="group">
-          <h4>Scan and emission</h4>
-          <div className="opd-line">
-            <span className="opd-label">Scan</span>
-            <span className="opd-values mono">
-              {nodeScans.length ? nodeScans.map((x) => scanLine(x)).join(" / ") : <span className="hint-text">none</span>}
-              {nodeScans.length > 0 && !ownScan && <span className="hint-text"> (from {node.scanFrom})</span>}
-            </span>
-          </div>
-          <div className="opd-line">
-            <span className="opd-label">Sends</span>
-            <span className="opd-values">{emissionSummary(op.emission) ?? <span className="hint-text">its Modes as they are, all the time</span>}</span>
-          </div>
-        </div>
+      </div>
+      <div className="opd-meta" aria-label="Scan and emission" role="group">
+        <span>
+          <span className="opd-label">Scan</span>{" "}
+          <span className="mono">{nodeScans.length ? nodeScans.map((x) => scanLine(x)).join(" / ") : <span className="hint-text">none</span>}</span>
+          {nodeScans.length > 0 && !ownScan && <span className="hint-text"> (from {node.scanFrom})</span>}
+        </span>
+        <span>
+          <span className="opd-label">Sends</span> {emissionSummary(op.emission) ?? <span className="hint-text">its Modes as they are, all the time</span>}
+        </span>
+        {cov && cov.combos.length > 0 && (
+          <span className="hint-text">
+            {cov.combos.length} combination{cov.combos.length === 1 ? "" : "s"} of RF × PRI × PW — a Mode covers one when it holds all three
+          </span>
+        )}
       </div>
 
       <div className="opd-box opd-modes" role="group" aria-label={`Modes in ${op.name}`}>

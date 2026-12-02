@@ -6,11 +6,22 @@
  * is added to that operational mode too. */
 import { useState } from "react";
 import type { TreeNode } from "./opTree";
-import { KIND_LABEL, type PlanParameter } from "./planParams";
+import { KIND_LABEL, itemText, planItems, type PlanParameter } from "./planParams";
 
 export type NodeStatus = "ok" | "warn" | "none";
 export const NONE_ID = "__none";
 export const MODE_DRAG = "application/x-mode-id";
+
+/** Its own plan in a line: "RF 9400–9450 · PRI 100 / 110 / 115" (units left off; null: none planned here). */
+function planLine(n: TreeNode): string | null {
+  const parts = (["rf", "pri", "pw"] as const)
+    .map((k) => {
+      const items = planItems(n.op.plan).filter((x) => (k === "pri" ? ["pri", "stagger", "jittered"].includes(x.kind) : x.kind === k));
+      return items.length ? `${k.toUpperCase()} ${items.map((x) => itemText(x.kind, x.item).replace(/ (MHz|µs)$/, "")).join(" / ")}` : null;
+    })
+    .filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
 
 export function OpNavigator({
   roots,
@@ -129,6 +140,11 @@ export function OpNavigator({
             {n.allModes.length}
           </span>
         </div>
+        {planLine(n) && (
+          <div className="opnav-plan" style={{ paddingLeft: `${1.95 + n.depth * 1.05}rem` }} title={planLine(n)!}>
+            {planLine(n)}
+          </div>
+        )}
         {open && n.children.length > 0 && <ul>{n.children.map(row)}</ul>}
       </li>
     );
