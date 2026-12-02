@@ -1077,6 +1077,9 @@ test("Pulse groups and timelines: a Mode in groups drawn, an operational mode's 
   await expect(page.getByRole("img", { name: "PRF A against the dwell cycle over time" })).toBeVisible();
   await expect(row.getByRole("img", { name: /Our dwell cycle going round/ })).toBeVisible();
   await expect(row.getByRole("img", { name: "When each starting moment is first intercepted" })).toBeVisible();
+  // The probability of intercept over time, up to the playhead, and its value in the time allowed.
+  await expect(row.getByRole("img", { name: /^Probability of intercept over time: .* by 10 s$/ })).toBeVisible();
+  await expect(row.locator(".scan-live")).toContainText("POI");
   await row.getByRole("button", { name: /Pause|Play/ }).click();
   await row.getByRole("slider", { name: "Play position" }).fill("0");
   await expect(row.locator(".scan-live")).toContainText("Intercepts");

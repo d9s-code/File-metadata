@@ -5,7 +5,7 @@
  * numbers so far. Under it, all 72 starting moments at once: when each is
  * first intercepted — what "caught within 10 s" and "typically after" are
  * made of. Picking one plays it. */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { PHASES, modeTimeline, type ModePlan, type PlannerDwell, type PlannerSettings } from "./dwellPlanner";
 import { timeText } from "../pulses/PulseTrainChart";
 
@@ -17,8 +17,13 @@ const GOOD = "var(--badge-green-fg)";
 const WARN = "var(--badge-amber-fg)";
 const BAD = "var(--badge-red-fg, #ff8080)";
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 5, 10];
+/** The time axis the lanes, the POI curve and the starting moments share (viewBox units), so their times line up. */
+const AXIS = { width: 1200, left: 150, right: 1130, never: 1170 };
 
 const msText = (ms: number) => timeText(ms * 1000);
+const pctText = (v: number) => `${Math.round(v * 100)}%`;
+/** The probability of intercept by time t: the share of starting moments (weighted) first intercepted by then. */
+const poiAt = (samples: ModePlan["samples"], t: number) => samples.reduce((n, s) => (s.t <= t ? n + s.w : n), 0);
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 /** A pie slice from angle a to b (degrees, 0 at the top, clockwise). */
@@ -190,6 +195,10 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
         </figure>
 
         <dl className="scan-live" aria-live="off">
+          <dt>POI</dt>
+          <dd>
+            <strong className="scan-poi">{pctText(poiAt(p.samples, t))}</strong> <span className="hint-text">by now · {pctText(p.pWithin)} by {msText(horizon)}</span>
+          </dd>
           <dt>Time</dt>
           <dd>
             <strong>{msText(t)}</strong> <span className="hint-text">of {msText(horizon)} allowed</span>
@@ -224,6 +233,7 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
       </div>
 
       <Lanes tl={tl} t={t} label={`${p.mode.modeName} against the dwell cycle over time`} horizon={horizon} />
+      <PoiCurve plan={p} spanMs={tl.spanMs} t={t} horizon={horizon} />
 
       <div className="scan-anim-controls">
         <button type="button" className="button secondary small" onClick={() => (t >= span ? replay() : setPlaying((x) => !x))}>
@@ -262,16 +272,14 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
         </span>
       </div>
 
-      <StartsStrip plan={p} horizon={horizon} phase={tl.phase} onPick={setPhase} />
+      <StartsStrip plan={p} horizon={horizon} phase={tl.phase} spanMs={tl.spanMs} onPick={setPhase} />
     </div>
   );
 }
 
 /** The receiver on its band and the beam on the Platform over time, played up to t. */
 function Lanes({ tl, t, label, horizon }: { tl: NonNullable<ReturnType<typeof modeTimeline>>; t: number; label: string; horizon: number }) {
-  const width = 1200;
-  const left = 150;
-  const right = width - 12;
+  const { width, left, right } = AXIS;
   const rowH = 20;
   const top = 14;
   const rows = [
@@ -335,14 +343,93 @@ function Lanes({ tl, t, label, horizon }: { tl: NonNullable<ReturnType<typeof mo
   );
 }
 
+/** The probability of intercept over time — the share of starting moments
+ * intercepted by then — on the same time axis as the lanes above, drawn up
+ * to the playhead: what "caught within 10 s" grows from. */
+function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: number; t: number; horizon: number }) {
+  const clip = useId();
+  const { width, left, right } = AXIS;
+  const top = 12;
+  const plotH = 90;
+  const height = top + plotH + 22;
+  const x = (v: number) => left + (Math.min(Math.max(v, 0), spanMs) / spanMs) * (right - left);
+  const y = (v: number) => top + plotH * (1 - v);
+  // A step up at each starting moment's first intercept.
+  const steps = p.samples.filter((s) => Number.isFinite(s.t) && s.t <= spanMs).sort((a, b) => a.t - b.t);
+  let level = 0;
+  let d = `M${x(0)},${y(0)}`;
+  for (const s of steps) {
+    d += ` H${x(s.t)}`;
+    level += s.w;
+    d += ` V${y(level)}`;
+  }
+  d += ` H${x(spanMs)}`;
+  const area = `${d} V${y(0)} Z`;
+  const now = poiAt(p.samples, t);
+  const atHorizon = poiAt(p.samples, horizon);
+  const ever = p.samples.reduce((n, s) => (Number.isFinite(s.t) ? n + s.w : n), 0);
+  return (
+    <svg className="scan-poi-curve" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Probability of intercept over time: ${pctText(now)} by now, ${pctText(atHorizon)} by ${msText(horizon)}`}>
+      <defs>
+        <clipPath id={clip}>
+          <rect x={left} y={0} width={Math.max(0, x(t) - left)} height={height} />
+        </clipPath>
+      </defs>
+      <text x={left - 8} y={top + plotH / 2 + 4} textAnchor="end" fontSize="11" fill={INK}>
+        Probability of intercept
+      </text>
+      {[0, 0.5, 1].map((v) => (
+        <g key={v}>
+          <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="var(--viz-grid, var(--border))" strokeDasharray={v === 0 ? undefined : "2 4"} />
+          <text x={left + 4} y={y(v) - 3} fontSize="9.5" fill={INK}>
+            {pctText(v)}
+          </text>
+        </g>
+      ))}
+      {/* The whole curve, faint; up to the playhead, solid. */}
+      <path d={d} fill="none" stroke={GOOD} strokeWidth="1.5" opacity="0.3" />
+      <g clipPath={`url(#${clip})`}>
+        <path d={area} fill={GOOD} opacity="0.12" />
+        <path d={d} fill="none" stroke={GOOD} strokeWidth="2.5" />
+      </g>
+      {ever < 1 - 1e-6 && (
+        <text x={right} y={y(ever) - 4} textAnchor="end" fontSize="10" fill={BAD}>
+          never above {pctText(ever)} — {pctText(1 - ever)} of starting moments never caught
+        </text>
+      )}
+      {horizon <= spanMs && (
+        <g>
+          <line x1={x(horizon)} x2={x(horizon)} y1={top - 4} y2={y(0)} stroke={WARN} strokeDasharray="4 3" />
+          <circle cx={x(horizon)} cy={y(atHorizon)} r="4" fill={WARN} />
+          <text x={x(horizon) + 6} y={y(atHorizon) + (atHorizon > 0.85 ? 14 : -6)} fontSize="11" fontWeight="600" fill={WARN}>
+            {pctText(atHorizon)} by {msText(horizon)}
+          </text>
+        </g>
+      )}
+      <line x1={x(t)} x2={x(t)} y1={top - 6} y2={y(0) + 4} stroke="var(--primary)" strokeWidth="2" />
+      <circle cx={x(t)} cy={y(now)} r="5" fill="var(--primary)" stroke="var(--card-bg)" strokeWidth="2" />
+      <text
+        x={x(t) + (x(t) > right - 80 ? -8 : 8)}
+        y={Math.max(top + 10, y(now) - 8)}
+        textAnchor={x(t) > right - 80 ? "end" : "start"}
+        fontSize="12"
+        fontWeight="700"
+        fill="var(--text)"
+      >
+        {pctText(now)}
+      </text>
+      <text x={left} y={height - 4} fontSize="10" fill={INK}>
+        The share of the {PHASES} starting moments intercepted by then — it climbs each time another one is first caught.
+      </text>
+    </svg>
+  );
+}
+
 /** Every starting moment as a dot at when it's first intercepted: inside the time allowed, after it, or never. */
-function StartsStrip({ plan: p, horizon, phase, onPick }: { plan: ModePlan; horizon: number; phase: number; onPick: (j: number) => void }) {
-  const finite = p.samples.filter((s) => Number.isFinite(s.t)).map((s) => s.t);
-  const xMax = Math.max(horizon * 1.25, ...(finite.length ? [Math.max(...finite) * 1.05] : []));
-  const width = 1200;
-  const left = 150;
-  const neverX = width - 50;
-  const right = neverX - 30;
+function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePlan; horizon: number; phase: number; spanMs: number; onPick: (j: number) => void }) {
+  // The same time axis as above; a later one (past what's drawn) at its end, a never one in a column of its own.
+  const xMax = spanMs;
+  const { width, left, right, never: neverX } = AXIS;
   const x = (v: number) => (Number.isFinite(v) ? left + (Math.min(v, xMax) / xMax) * (right - left) : neverX);
   // Stacked in columns of 7 px so none hides another.
   const stacks = new Map<number, number>();

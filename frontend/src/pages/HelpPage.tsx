@@ -1457,8 +1457,9 @@ export function HelpPage() {
             pulses?), <strong>③ Back on its band</strong> (how often we listen on its band — only the dwells there count — while
             its beam is on us), <strong>④ Result</strong> (its chance within the time allowed, and how long it typically takes).
             Big Emitters show 25 Modes at a time. <strong>▸ Its scan against our cycle</strong> plays it out: its beam sweeping
-            past the Platform beside our dwell cycle going round, the intercepts as they happen, and all 72 starting moments as
-            dots — the green ones are its chance; click one to play it.
+            past the Platform beside our dwell cycle going round, the intercepts as they happen, the{" "}
+            <strong>probability of intercept</strong> climbing over time (its value at the time allowed is the Result), and all
+            72 starting moments as dots — the green ones are its chance; click one to play it.
           </p>
           <p>
             The <strong>Cycle</strong> badge at the top of the chart says how long one pass through all the dwells

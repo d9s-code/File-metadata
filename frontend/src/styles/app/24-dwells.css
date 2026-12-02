@@ -331,3 +331,5 @@ label.dwell-bandwidth { display: inline-flex; flex-direction: row; align-items: 
 .pb-issue-head { display: flex; align-items: center; gap: 0.6rem; background: none; border: 0; padding: 0.3rem 0.3rem; color: var(--text); font: inherit; cursor: pointer; text-align: left; box-shadow: none; border-radius: 4px; }
 .pb-issue-head:hover { background: var(--row-hover, var(--hover-bg)); }
 .pb-issue-sum { font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scan-poi-curve { width: 100%; height: auto; display: block; }
+.scan-live strong.scan-poi { color: var(--badge-green-fg); font-size: 1.25rem; }
