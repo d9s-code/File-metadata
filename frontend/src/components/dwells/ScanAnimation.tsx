@@ -112,7 +112,9 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
   // ----- The radar's dial
   const R = 86;
   const C = 100;
-  const radarAngle = scanning ? mod(((t - (tl.beamStartMs! + ill! / 2)) / T!) * 360, 360) : 0;
+  // The revisit the beam is in now (they wander a little from one to the next): the last whose middle has passed.
+  const revisit = scanning ? (tl.revisitsMs.findLast((a) => a + ill! / 2 <= t) ?? tl.beamStartMs!) : 0;
+  const radarAngle = scanning ? mod(((t - (revisit + ill! / 2)) / T!) * 360, 360) : 0;
   const half = scanning ? Math.max(4, (180 * ill!) / T!) : 180;
   // ----- Our cycle's dial
   const handAngle = (pos / cycle) * 360;
@@ -273,7 +275,7 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
           {scanning && (
             <>
               <dt>Its scans</dt>
-              <dd>{Math.max(0, Math.floor((t - tl.beamStartMs!) / T!))}</dd>
+              <dd>{tl.revisitsMs.filter((a) => a > tl.beamStartMs! && a <= t).length}</dd>
             </>
           )}
           <dt>Our cycles</dt>

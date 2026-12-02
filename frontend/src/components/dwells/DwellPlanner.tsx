@@ -806,7 +806,7 @@ export function DwellPlanner({
       // Not kept: the defaults next time.
     }
   }
-  const numberSetting = (key: "pulses" | "beamwidthDeg", label: string, unit: string, min: number, title: string) => (
+  const numberSetting = (key: "pulses" | "beamwidthDeg" | "scanWobblePct", label: string, unit: string, min: number, title: string) => (
     <label className="planner-setting" title={title}>
       {label}
       <input
@@ -816,7 +816,7 @@ export function DwellPlanner({
         value={settings[key]}
         onChange={(e) => {
           const v = Number(e.target.value);
-          if (v > 0) setSettings({ [key]: key === "pulses" ? Math.max(1, Math.round(v)) : v });
+          if (v > 0 || (key === "scanWobblePct" && v === 0 && e.target.value !== "")) setSettings({ [key]: key === "pulses" ? Math.max(1, Math.round(v)) : key === "scanWobblePct" ? Math.min(20, v) : v });
         }}
       />
       {unit}
@@ -871,6 +871,7 @@ export function DwellPlanner({
             </select>
           </label>
           {numberSetting("beamwidthDeg", "Default beamwidth", "°", 0.1, "For an Emitter with no beamwidth of its own (none on its scans): how long each scan lights the Platform. Each Emitter's own — its Mode's scan's, else the narrowest of its scans' — comes first.")}
+          {numberSetting("scanWobblePct", "Scan wobble ±", "%", 0, "How much each radar's scan period varies from one sweep to the next. No real antenna is exact, so a scan that's a whole number of our cycles drifts out of step instead of missing for ever. 0: exact (the strictest).")}
           <label className="planner-setting" title="The time allowed for a track — up to 5 minutes">
             Within
             <select value={settings.horizonS} onChange={(e) => setSettings({ horizonS: Number(e.target.value) })} aria-label="Time allowed">
