@@ -224,6 +224,22 @@ function illuminationNote(p: ModePlan, settings: PlannerSettings): { short: stri
   };
 }
 
+/** What its result had to assume, for want of its Emitter's data — so a low POI there reads as "fill this in", not as a verdict. */
+export function assumedText(p: ModePlan, settings: PlannerSettings): string[] {
+  return p.assumed.map((a) => {
+    switch (a) {
+      case "group_scan":
+        return `no scan of its own: its EW Group's ${p.mode.scanS ? secs(p.mode.scanS) : "range"}${p.averaged ? ", averaged" : ""}`;
+      case "default_beam":
+        return `no beamwidth or illumination time: the default ${num(settings.beamwidthDeg)}°`;
+      case "no_pri":
+        return "no PRI: one collect assumed enough";
+      case "no_confirmation":
+        return "no confirmation quantity: 1 assumed";
+    }
+  });
+}
+
 /** RF ranges merged where they touch or overlap: "8700–8780, 9000–9080 MHz" (the first few). */
 function mergedRanges(rfs: [number, number][]): string {
   const sorted = [...rfs].sort((a, b) => a[0] - b[0]);
@@ -497,6 +513,7 @@ function ModeSteps({
   const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
   const gaps = p.coverage > 0 && p.coverage < 1 ? uncoveredParts(p.mode.rf, usable, bandwidth) : [];
   const ill = illuminationNote(p, settings);
+  const assumed = assumedText(p, settings);
   const scanText = p.illuminationMs == null ? "its beam is on us all the time" : `its beam is on us ${ms(p.illuminationMs)}${p.periodMs ? ` every ${ms(p.periodMs)}` : ""}`;
   const meta = [
     p.mode.priority != null ? `priority ${p.mode.priority}` : null,
@@ -511,6 +528,14 @@ function ModeSteps({
         </Link>
         <span className="mono">{mhz(p.mode.rf)}</span>
         {meta.length > 0 && <span className="hint-text">{meta.join(" · ")}</span>}
+        {assumed.length > 0 && (
+          <span
+            className="pb-assumed"
+            title="Its Emitter doesn't give these, so the planner filled them in: the POI is an estimate. Add a scan (with its beamwidth) under the Emitter's Details or Operational modes for a real figure."
+          >
+            ⚠ Estimate — {assumed.join(" · ")}
+          </span>
+        )}
       </div>
       <Step n={1} name="Heard" state={heard} value={pct(p.coverage)}>
         {p.coverage === 0

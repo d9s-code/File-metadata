@@ -364,3 +364,35 @@ describe("dwells for RF nothing reaches", () => {
     expect(added.map((d) => d.freq_mhz)).toEqual([3000, 9400]);
   });
 });
+
+describe("POI that isn't 0% for want of sampling or data", () => {
+  // 10 dwells of 100 ms (a 1 s cycle); the Mode's band is reached by one of them.
+  const tenDwells = Array.from({ length: 10 }, (_, i) => dwell(8250 + i * 500, 100));
+  const M = (over: Partial<PlannerMode>) => mode({ rf: [9200, 9300], confirmationQuantity: 2, ...over });
+  const minute = { ...DEFAULT_SETTINGS, horizonS: 60 };
+
+  it("a scan in step with the cycle is caught from the share of the cycle the beam and its dwell overlap", () => {
+    // 6 s scan, 50 ms beam: in step with a 1 s cycle. A look of 8 ms fits where the beam meets the 100 ms dwell —
+    // (100 + 50 − 2 × 8) / 1000 ≈ 13% of the cycle. It used to come out 0%: the starting moments, 6000 ÷ 72 ms
+    // apart, landed on a dozen places of the cycle, all missing the dwell.
+    const p = planMode(M({ scanS: [6, 6], scanFrom: "mode", illuminationTimeMs: 50 }), tenDwells, 500, minute);
+    expect(p.issue).toBe("synchronism");
+    expect(p.pConfirm).toBeGreaterThan(0.09);
+    expect(p.pConfirm).toBeLessThan(0.18);
+  });
+
+  it("averages over its EW Group's range, not its worst end, and says it's an estimate", () => {
+    const own = planMode(M({ scanS: [1, 60], scanFrom: "mode" }), tenDwells, 500, minute);
+    const group = planMode(M({ scanS: [1, 60], scanFrom: "group" }), tenDwells, 500, minute);
+    expect(own.pConfirm).toBe(0); // the worst end: a 60 s scan can't give two intercepts in a minute
+    expect(group.averaged).toBe(true);
+    expect(group.pConfirm).toBeGreaterThan(0);
+    expect(group.assumed).toEqual(expect.arrayContaining(["group_scan", "default_beam"]));
+  });
+
+  it("says nothing's assumed when the Emitter gives it all", () => {
+    const p = planMode(M({ scanS: [6, 6], scanFrom: "mode", beamwidthDeg: 3 }), tenDwells, 500, minute);
+    expect(p.assumed).toEqual([]);
+    expect(p.averaged).toBe(false);
+  });
+});

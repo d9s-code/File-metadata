@@ -7,7 +7,7 @@
  * quantity of intercepts) — what the POI and "typically after" are made of.
  * Picking one plays it. */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { PHASES, modeTimeline, type ModePlan, type PlannerDwell, type PlannerSettings } from "./dwellPlanner";
+import { PHASES, beamPhase, modeTimeline, type ModePlan, type PlannerDwell, type PlannerSettings } from "./dwellPlanner";
 import { timeText } from "../pulses/PulseTrainChart";
 
 const RECEIVER = "var(--series-1)";
@@ -120,7 +120,7 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
   // (scanning), else where we start in our cycle.
   const startAngle = (j: number) => {
     if (scanning) {
-      const b0 = ((j + 0.5) / PHASES) * T! - T!;
+      const b0 = beamPhase(j, T!, cycle) - T!;
       return mod((-(b0 + ill! / 2) / T!) * 360, 360);
     }
     return ((j + 0.5) / PHASES) * 360;

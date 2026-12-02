@@ -144,7 +144,15 @@ export interface ModePlan {
   longestLookMs: number | null;
   /** A Mode that can be in several scans: how it fared in each (worst first) — this plan is the worst's. */
   scanOptions?: { scanName: string | null; scanFromOperational: string | null; issue: Issue; pWithin: number; pConfirm: number; medianMs: number }[];
+  /** What the result had to assume because its Emitter doesn't say: an estimate, not a figure to trust. */
+  assumed: Assumption[];
+  /** Over a scan range it doesn't know the true period of (its EW Group's): the average over the range, not its worst. */
+  averaged: boolean;
 }
+
+/** Data a Mode lacks that the planner filled in: the EW Group's scan range for its own scan, the default beamwidth,
+ * the PRI (so a collect's worth of pulses), the confirmation quantity (1). */
+export type Assumption = "group_scan" | "default_beam" | "no_pri" | "no_confirmation";
 
 const EPS = 1e-9;
 
@@ -258,6 +266,9 @@ function firstHit(a: number, b: number, ws: Window[], cycle: number, need: numbe
 
 export const PHASES = 72;
 
+/** Scan periods tried across an EW Group's range, averaged. */
+const GROUP_PERIODS = 9;
+
 /** On/off periods: on for `on` ms, then off for `off`, from `phase`. */
 export interface Gate {
   on: number;
@@ -297,6 +308,20 @@ interface Lighting {
 }
 
 const GOLDEN = 0.6180339887498949;
+/** Where starting phase j puts its beam in a scan of `periodMs`, ms: the 72
+ * phases are a lattice — 8 places round the scan, each tried from 9 places
+ * along the receiver's cycle (staggered so no two coincide). That way a scan
+ * in step with the cycle (a whole number of cycles) is still tried against
+ * every part of the cycle: spread over the scan alone, T/72 apart, they land
+ * on a few places of the cycle when T is a whole number of cycles, and every
+ * one can miss the dwells on its band — 0% where the true chance is the share
+ * of the cycle the beam and its dwells overlap. */
+export function beamPhase(j: number, periodMs: number, cycle: number): number {
+  const a = j % 8;
+  const b = Math.floor(j / 8);
+  const along = (b + (((a + 0.5) * GOLDEN) % 1)) / 9;
+  return (((a + 0.5) / 8) * periodMs + along * cycle) % periodMs;
+}
 
 /** The gate for starting phase j: the on/off periods start somewhere else for each (spread evenly). */
 function gateFor(onOffMs: [number, number] | null, j: number): Gate | null {
@@ -326,7 +351,7 @@ function phaseHits(j: number, ws: Window[], cycle: number, need: number, light: 
     return hits;
   }
   const { illumination, periodMs, looks } = light;
-  const phase = ((j + 0.5) / PHASES) * periodMs;
+  const phase = beamPhase(j, periodMs, cycle);
   for (let a = phase - periodMs; a < limit && hits.length < q; a += periodMs) {
     for (let k = 0; k < looks.count && hits.length < q; k++) {
       const start = a + k * looks.spacingMs;
@@ -381,13 +406,21 @@ function weightedMedian(samples: { t: number; w: number }[]): number {
   return Infinity;
 }
 
-/** The scan periods to try: its range's ends and middle (one if fixed). */
-function periods(scanS: [number, number] | null): number[] | null {
+/** The scan periods to try: its range's ends and middle (one if fixed) — or, `spread`, evenly across it. */
+function periods(scanS: [number, number] | null, spread = false): number[] | null {
   if (!scanS) return null;
   const [a, b] = scanS.map((x) => x * 1000);
   if (!(b > 0)) return null;
-  return b - a < EPS ? [b] : [Math.max(a, EPS), (a + b) / 2, b];
+  if (b - a < EPS) return [b];
+  const lo = Math.max(a, EPS);
+  if (!spread) return [lo, (a + b) / 2, b];
+  return Array.from({ length: GROUP_PERIODS }, (_, k) => lo + ((b - lo) * k) / (GROUP_PERIODS - 1));
 }
+
+/** A Mode played only against its EW Group's overall scan range: that's the range of every Emitter in the group,
+ * not this one's period, so the result is the average over it — its worst end would be a guess at the worst radar
+ * in the group (a 60 s scan can't give two intercepts in a minute). */
+const groupScan = (m: PlannerMode) => m.scanFrom === "group";
 
 /** Where the dwells reach a Mode: its RF in parts (each with the dwells
  * reaching it, by width) — or, its RF spread (agile, hopping, swept, several
@@ -465,7 +498,8 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   const covering = [...new Set(segs.flatMap((g) => g.covering))].sort((a, b) => a - b);
   const q = Math.max(1, m.confirmationQuantity ?? 1);
   const horizon = s.horizonS * 1000;
-  const ps = periods(m.scanS);
+  const averaged = groupScan(m) && !!m.scanS && m.scanS[1] - m.scanS[0] > EPS;
+  const ps = periods(m.scanS, averaged);
   const set = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
   const onOffMs: [number, number] | null = m.onOffS && m.onOffS[0] > 0 && m.onOffS[1] > 0 ? [m.onOffS[0] * 1000, m.onOffS[1] * 1000] : null;
   const looks = m.looks && m.looks.count > 1 ? m.looks : { count: 1, spacingMs: 0 };
@@ -476,8 +510,8 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   const illuminationOf = (T: number) => Math.min(T, own ?? (T * beamOf(m, s)) / 360);
   const recommendedMs = covering.length || coverage === 0 ? wholeCollects(need, s.within === "collect" ? 0 : collect) : null;
 
-  // Worst over the scan periods it may have; each scored over its RF parts.
-  let worst: {
+  // Worst over the scan periods it may have (averaged over an EW Group's range); each scored over its RF parts.
+  type Run = {
     pWithin: number;
     pConfirm: number;
     median: number;
@@ -487,7 +521,8 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
     T: number | null;
     samples: { t: number; c: number; w: number; phase: number }[];
     medianTrack: number;
-  } | null = null;
+  };
+  const runs: Run[] = [];
   for (const T of ps ?? [null]) {
     const illumination = T == null ? null : illuminationOf(T);
     const longLimit = Math.min(600_000, Math.max(horizon, 40 * Math.max(T ?? 0, cycle)));
@@ -525,11 +560,30 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
     }
     const median = weightedMedian(samples);
     const medianTrack = weightedMedian(samples.map((x) => ({ t: x.c, w: x.w })));
-    const r = { pWithin, pConfirm, median, lockedOut, revisit, illumination, T, samples, medianTrack };
-    // The worst scan period: the least often tracked in time.
-    if (!worst || r.pConfirm < worst.pConfirm - EPS) worst = r;
+    runs.push({ pWithin, pConfirm, median, lockedOut, revisit, illumination, T, samples, medianTrack });
   }
-  const w = worst!;
+  let w: Run;
+  if (averaged) {
+    // Every period across the range equally likely: the average, drawn (and its illumination said) at the middle.
+    const n = runs.length;
+    const mid = runs[Math.floor(n / 2)];
+    const samples = runs.flatMap((r) => r.samples.map((x) => ({ ...x, w: x.w / n })));
+    const mean = (f: (r: Run) => number) => runs.reduce((a, r) => a + f(r), 0) / n;
+    const revisits = runs.map((r) => r.revisit).filter((x): x is number => x != null);
+    w = {
+      ...mid,
+      pWithin: mean((r) => r.pWithin),
+      pConfirm: mean((r) => r.pConfirm),
+      lockedOut: mean((r) => r.lockedOut),
+      revisit: revisits.length ? Math.max(...revisits) : null,
+      samples: mid.samples,
+      median: weightedMedian(samples),
+      medianTrack: weightedMedian(samples.map((x) => ({ t: x.c, w: x.w }))),
+    };
+  } else {
+    // The worst scan period: the least often tracked in time.
+    w = runs.reduce((a, r) => (r.pConfirm < a.pConfirm - EPS ? r : a));
+  }
 
   // Scan-on-scan, at the middle of its scan period: how far the looks slide against the scan each time round.
   let sos: { slideMs: number; sweepMs: number } | null = null;
@@ -548,7 +602,7 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   if (coverage === 0) issue = "not_covered";
   else if (!anyUsable) issue = "too_short";
   else if (w.illumination != null && w.illumination + EPS < need) issue = "illumination_too_short";
-  else if (w.lockedOut > 0.02) issue = "synchronism";
+  else if (w.lockedOut > 0.02 || (w.pConfirm < EPS && sos?.slideMs === 0)) issue = "synchronism";
   else if (coverage < 1 - EPS && !reached.spread) issue = "partly_covered";
   else if (w.pConfirm < 0.9) issue = "slow";
 
@@ -580,7 +634,19 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
     medianTrackMs: w.medianTrack,
     lockedOut: w.lockedOut,
     issue,
+    assumed: assumptions(m, w.illumination != null && own == null),
+    averaged,
   };
+}
+
+/** What a Mode's result assumes for want of its Emitter's data. */
+function assumptions(m: PlannerMode, beamUsed: boolean): Assumption[] {
+  const out: Assumption[] = [];
+  if (groupScan(m)) out.push("group_scan");
+  if (beamUsed && !(m.beamwidthDeg != null && m.beamwidthDeg > 0)) out.push("default_beam");
+  if (m.priType !== "cw" && m.longestIntervalUs == null && !m.train) out.push("no_pri");
+  if (m.confirmationQuantity == null) out.push("no_confirmation");
+  return out;
 }
 
 /** One Mode's timeline from one starting phase, for drawing: the receiver's
@@ -675,7 +741,7 @@ export function modeTimeline(
   let beams: [number, number][] | null = null;
   if (illumination != null && T != null) {
     beams = [];
-    const ph = ((j + 0.5) / PHASES) * T;
+    const ph = beamPhase(j, T, cycle);
     for (let a = ph - T; a < span && beams.length < 3000; a += T)
       for (let k = 0; k < looks.count; k++) {
         const b0 = a + k * looks.spacingMs;
@@ -691,7 +757,7 @@ export function modeTimeline(
     covers: covering.includes(i),
     enough: ws.some((w) => w.start >= starts[i] - EPS && w.start < starts[i] + d.dwell_time_ms),
   }));
-  const beamStartMs = illumination != null && T != null ? ((j + 0.5) / PHASES) * T - T : null;
+  const beamStartMs = illumination != null && T != null ? beamPhase(j, T, cycle) - T : null;
   return { spanMs: span, cycleMs: cycle, needMs: need, receiver, beams, on, hits, phase: j, periodMs: T, shiftMs: shift, ring, illuminationMs: illumination, beamStartMs };
 }
 
