@@ -769,6 +769,8 @@ export function addForUncovered(dwells: PlannerDwell[], plans: ModePlan[], bw: n
   for (const g of merged) {
     const time = s.within === "collect" ? wholeCollects(Math.max(collect, g.need), Math.max(collect, Math.ceil(g.need))) : wholeCollects(g.need, collect);
     const c = s.within === "collect" ? Math.max(collect, Math.ceil(g.need)) : collect;
+    // A single frequency (no width) gets one dwell on it.
+    if (g.hi - g.lo < EPS) added.push({ freq_mhz: Math.round(g.lo * 1000) / 1000, dwell_time_ms: time, collect_time_ms: c });
     for (let f = g.lo + bw / 2; f - bw / 2 < g.hi - EPS; f += bw) {
       added.push({ freq_mhz: Math.round(f * 1000) / 1000, dwell_time_ms: time, collect_time_ms: c });
     }

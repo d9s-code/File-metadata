@@ -13,6 +13,8 @@ import {
   breakSynchronism,
   isWholeCollects,
   lengthenShort,
+  planMode,
+  wholeCollects,
   plan,
   roundToCollects,
   uncoveredParts,
@@ -187,13 +189,17 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
       return `The dwells reach ${pct(p.coverage)} of its RF${gaps.length ? ` — not ${gaps.slice(0, 2).map((g) => mhz([g.lo, g.hi])).join(", ")}${gaps.length > 2 ? "…" : ""}` : ""}.`;
     }
     case "slow":
-      return `Tracked within ${num(s.horizonS)} s from ${pct(p.pConfirm)} of starts — come back to its band more often than every ${ms(p.revisitMs)}, or dwell longer there.`;
+      return `Tracked within ${durText(s.horizonS)} from ${pct(p.pConfirm)} of starts — come back to its band more often than every ${ms(p.revisitMs)}, or dwell longer there.`;
     default:
       return "";
   }
 }
 
 const PAGE = 25;
+/** The time allowed's steps, s: up to 5 minutes. */
+const HORIZONS = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300];
+/** "10 s", "1 min", "1.5 min". */
+export const durText = (sec: number) => (sec >= 60 ? `${num(sec / 60)} min` : `${num(sec)} s`);
 const tone = (v: number) => (v >= 0.9 ? "good" : v >= 0.5 ? "warn" : "bad");
 
 /** Where its illumination time comes from, short and in full. */
@@ -245,8 +251,237 @@ function Step({ n, name, state, value, children }: { n: number; name: string; st
   );
 }
 
+/** "about 1 in 6", "about 40%". */
+const chanceText = (p: number) => (p <= 0 ? "no" : p >= 0.999 ? "a sure" : p < 0.45 ? `about a 1-in-${Math.max(2, Math.round(1 / p))}` : `about a ${pct(p)}`);
+
+/** Changes to the dwells that might raise a Mode's POI — each played against it, to say by how much. */
+export function improvements(p: ModePlan, usable: PlannerDwell[], bw: number, s: PlannerSettings) {
+  const cyc = (ds: PlannerDwell[]) => ds.reduce((n, d) => n + d.dwell_time_ms, 0);
+  const cycle = cyc(usable);
+  const starts: number[] = [];
+  usable.reduce((t, d) => (starts.push(t), t + d.dwell_time_ms), 0);
+  const cands: { what: string; dwells: PlannerDwell[] }[] = [];
+  if (p.coverage < 1 - 1e-9) {
+    const n = addForUncovered(usable, [p], bw, s);
+    if (n.length > usable.length)
+      cands.push({ what: `Add ${n.length - usable.length === 1 ? "a dwell" : `${n.length - usable.length} dwells`} for the RF of it no dwell reaches`, dwells: n });
+  }
+  if (p.issue === "too_short") {
+    const n = roundToCollects(lengthenShort(usable, [p], s));
+    cands.push({ what: `Lengthen the dwells on its band to ${ms(p.recommendedMs)} — long enough for ${s.pulses} pulses`, dwells: n });
+  }
+  if (p.covering.length && cycle > 0) {
+    const i = p.covering.reduce((a, b) => (usable[b].dwell_time_ms > usable[a].dwell_time_ms ? b : a), p.covering[0]);
+    const d = usable[i];
+    // The same look again, half a cycle later.
+    const target = (starts[i] + cycle / 2) % cycle;
+    let k = starts.findIndex((t) => t >= target);
+    if (k < 0) k = usable.length;
+    const twice = [...usable.slice(0, k), { ...d }, ...usable.slice(k)];
+    cands.push({ what: `Listen on its band twice a cycle: dwell ${i + 1} (${num(d.freq_mhz)} MHz, ${ms(d.dwell_time_ms)}) again half a cycle later`, dwells: twice });
+    const longer = wholeCollects(d.dwell_time_ms * 2, d.collect_time_ms);
+    cands.push({ what: `Make dwell ${i + 1} (${num(d.freq_mhz)} MHz) twice as long: ${ms(d.dwell_time_ms)} → ${ms(longer)}`, dwells: usable.map((x, j) => (j === i ? { ...x, dwell_time_ms: longer } : x)) });
+    const others = usable.map((x, j) => ({ x, j })).filter((o) => !p.covering.includes(o.j));
+    if (others.length) {
+      const o = others.reduce((a, b) => (b.x.dwell_time_ms > a.x.dwell_time_ms ? b : a));
+      const shorter = wholeCollects(o.x.dwell_time_ms / 2, o.x.collect_time_ms);
+      if (shorter < o.x.dwell_time_ms)
+        cands.push({
+          what: `Shorten dwell ${o.j + 1} (${num(o.x.freq_mhz)} MHz): ${ms(o.x.dwell_time_ms)} → ${ms(shorter)} — the cycle comes round sooner, but less time on ${num(o.x.freq_mhz)} MHz`,
+          dwells: usable.map((x, j) => (j === o.j ? { ...x, dwell_time_ms: shorter } : x)),
+        });
+    }
+  }
+  if (p.issue === "synchronism" || p.slideMs === 0) {
+    const fix = breakSynchronism([p.mode], usable, bw, s);
+    if (fix) cands.push({ what: `Break the synchronism: dwell ${fix.changed + 1} made ${ms(fix.dwells[fix.changed].dwell_time_ms)}`, dwells: fix.dwells });
+  }
+  return cands
+    .map((c) => ({ ...c, after: planMode(p.mode, c.dwells, bw, s), cycleBefore: cycle, cycleAfter: cyc(c.dwells) }))
+    .filter((c) => c.after.pConfirm > p.pConfirm + 0.005 || (c.after.pConfirm >= p.pConfirm - 1e-9 && c.after.medianTrackMs < p.medianTrackMs * 0.9))
+    .sort((a, b) => b.after.pConfirm - a.after.pConfirm || a.after.medianTrackMs - b.after.medianTrackMs)
+    .slice(0, 4);
+}
+
+/** A Mode's POI in plain words — what it means, why it's what it is — and changes that would raise it, worked out. */
+function PoiExplain({
+  p,
+  usable,
+  settings,
+  bandwidth,
+  cycle,
+  onTry,
+}: {
+  p: ModePlan;
+  usable: PlannerDwell[];
+  settings: PlannerSettings;
+  bandwidth: number;
+  cycle: number;
+  onTry?: (dwells: PlannerDwell[], what: string) => void;
+}) {
+  const options = useMemo(() => improvements(p, usable, bandwidth, settings), [p, usable, bandwidth, settings]);
+  const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
+  const h = durText(settings.horizonS);
+  const tracked = p.samples.filter((x) => Number.isFinite(x.c));
+  const latest = tracked.length ? Math.max(...tracked.map((x) => x.c)) : Infinity;
+  const what = `${q} intercept${q === 1 ? "" : "s"}, each enough good pulses to match the library`;
+  // How often we're on its band long enough, and the chance each sweep of its beam finds us there.
+  const looks = p.covering.filter((i) => (settings.within === "collect" ? usable[i].collect_time_ms : usable[i].dwell_time_ms) + 1e-9 >= p.needMs);
+  const onBand = looks.reduce((n, i) => n + usable[i].dwell_time_ms, 0);
+  const T = p.periodMs;
+  const ill = p.illuminationMs;
+  const perSweep = T != null && ill != null && cycle > 0 ? Math.min(1, looks.reduce((n, i) => n + Math.max(0, usable[i].dwell_time_ms + ill - p.needMs), 0) / cycle) : null;
+  const dwellList = looks.length ? `dwell${looks.length === 1 ? "" : "s"} ${looks.map((i) => i + 1).join(", ")}` : "";
+  // Given more time.
+  const later = [30, 60, 120, 300]
+    .filter((sec) => sec > settings.horizonS)
+    .slice(0, 3)
+    .map((sec) => ({ sec, poi: p.samples.reduce((n, x) => (x.c <= sec * 1000 ? n + x.w : n), 0) }))
+    .filter((x) => x.poi > p.pConfirm + 0.005);
+
+  let why: React.ReactNode;
+  if (p.coverage === 0) why = <>No dwell reaches its RF ({mhz(p.mode.rf)}) — we never listen where it transmits.</>;
+  else if (p.issue === "too_short")
+    why = (
+      <>
+        Our looks on its band are at most {ms(p.longestLookMs)}, but {settings.pulses} pulses at its PRI take {ms(p.needMs)} — no single look sees enough good
+        pulses to match it.
+      </>
+    );
+  else if (p.issue === "illumination_too_short")
+    why = (
+      <>
+        Its beam is on us only {ms(ill)} each sweep — less than the {ms(p.needMs)} {settings.pulses} pulses take. No dwell can fix that: we can&apos;t get enough good
+        pulses in one sweep.
+      </>
+    );
+  else if (T != null && ill != null)
+    why = (
+      <>
+        Its beam sweeps past us every {ms(T)} and lights us for {ms(ill)}. We&apos;re on its band with a look long enough {ms(onBand)} of every {ms(cycle)} (
+        {dwellList}, {pct(onBand / cycle)} of the time), so each sweep has {chanceText(perSweep ?? 0)} chance of finding us there.{" "}
+        {perSweep && perSweep > 0 ? (
+          <>
+            A track needs {q === 1 ? "one such sweep" : `${q} such sweeps`}: about {Math.max(q, Math.round(q / perSweep))} sweeps — roughly{" "}
+            {ms((q / perSweep) * T)} — on average.
+          </>
+        ) : null}
+        {p.issue === "synchronism" && (
+          <>
+            {" "}
+            But our {ms(cycle)} cycle and its {ms(T)} scan line up so our looks keep falling between its sweeps: from {pct(p.lockedOut)} of the starting moments we
+            never get a track, however long.
+          </>
+        )}
+        {p.coverage < 1 - 1e-9 && <> And our dwells reach only {pct(p.coverage)} of its RF — on the rest we never hear it.</>}
+      </>
+    );
+  else
+    why = (
+      <>
+        Its beam is on us all the time, so it&apos;s only about our cycle: we&apos;re on its band with a look long enough {ms(onBand)} of every {ms(cycle)} — a track (
+        {q} look{q === 1 ? "" : "s"}) about every {ms(q * cycle)} at most.
+        {p.coverage < 1 - 1e-9 && <> Our dwells reach only {pct(p.coverage)} of its RF.</>}
+      </>
+    );
+
+  return (
+    <div className="poi-explain">
+      <div className="poi-words">
+        <h4>In plain words</h4>
+        <p className="poi-headline">
+          <strong className={`pb-pct ${tone(p.pConfirm)}`}>POI {pct(p.pConfirm)}</strong> in {h}:{" "}
+          {p.pConfirm >= 0.999 ? (
+            <>
+              whenever {p.mode.modeName} starts transmitting, we have a track on it ({what}) within {h} — at the latest after {ms(latest)}. That&apos;s as good as it
+              gets for this time.
+            </>
+          ) : p.pConfirm <= 0.001 ? (
+            <>
+              whenever {p.mode.modeName} starts transmitting, we won&apos;t have a track on it ({what}) within {h}
+              {Number.isFinite(p.medianTrackMs) ? <> — typically it takes {ms(p.medianTrackMs)}</> : null}.
+            </>
+          ) : (
+            <>
+              if {p.mode.modeName} starts transmitting at a moment we can&apos;t predict, there&apos;s a {pct(p.pConfirm)} chance we have a track on it ({what}) within{" "}
+              {h}
+              {Number.isFinite(p.medianTrackMs) ? <> — half the time within {ms(p.medianTrackMs)}</> : <> — more often than not, never</>}.
+            </>
+          )}
+        </p>
+        <p>
+          <span className="poi-why">Why:</span> {why}
+        </p>
+        {(later.length > 0 || q > 1) && (
+          <p className="hint-text">
+            {later.length > 0 && <>Given longer: {later.map((x) => `${durText(x.sec)} ${pct(x.poi)}`).join(" · ")}. </>}
+            {q > 1 && (
+              <>
+                One intercept alone (not a track) would come within {h} {pct(p.pWithin)} of the time — the {q} its confirmation quantity asks for is what costs.
+              </>
+            )}
+          </p>
+        )}
+      </div>
+      <div className="poi-raise">
+        <h4>How to raise it</h4>
+        {options.length ? (
+          <ul>
+            {options.map((o, k) => (
+              <li key={k}>
+                <span className="poi-option">{o.what}</span>
+                <span className="poi-gain">
+                  POI {pct(p.pConfirm)} → <strong className={tone(o.after.pConfirm)}>{pct(o.after.pConfirm)}</strong>
+                  {Number.isFinite(o.after.medianTrackMs) && Math.abs(o.after.medianTrackMs - p.medianTrackMs) > 1 && (
+                    <span className="hint-text"> · typically {Number.isFinite(p.medianTrackMs) ? ms(p.medianTrackMs) : "never"} → {ms(o.after.medianTrackMs)}</span>
+                  )}
+                  {o.cycleAfter !== o.cycleBefore && (
+                    <span className="hint-text">
+                      {" "}
+                      · cycle {ms(o.cycleBefore)} → {ms(o.cycleAfter)}
+                    </span>
+                  )}
+                </span>
+                {onTry && (
+                  <button type="button" className="button secondary small" onClick={() => onTry(o.dwells, `${p.mode.modeName}: ${o.what}`)}>
+                    Try it
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint-text">
+            {p.pConfirm >= 0.999 ? "Nothing to raise within this time." : "No single change to the dwells raises it — look at the time allowed, or how many pulses and intercepts it takes."}
+          </p>
+        )}
+        {options.length > 0 && (
+          <p className="hint-text">
+            Each worked out for this Mode alone. <strong>Try it</strong> changes the unsaved dwells above; every Mode is checked again — keep it if it&apos;s better
+            overall, then save.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** One Mode as the four steps of an intercept — heard, long enough, back on its band often enough, the result — and what to do. */
-function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usable: PlannerDwell[]; settings: PlannerSettings; bandwidth: number; cycle: number }) {
+function ModeSteps({
+  p,
+  usable,
+  settings,
+  bandwidth,
+  cycle,
+  onTry,
+}: {
+  p: ModePlan;
+  usable: PlannerDwell[];
+  settings: PlannerSettings;
+  bandwidth: number;
+  cycle: number;
+  onTry?: (dwells: PlannerDwell[], what: string) => void;
+}) {
   const [anim, setAnim] = useState(false);
   const heard = p.coverage === 0 ? "bad" : p.coverage < 1 - 1e-9 ? "warn" : "good";
   const longEnough = p.coverage === 0 ? "none" : p.issue === "too_short" ? "bad" : "good";
@@ -308,13 +543,13 @@ function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usa
         state={result}
         value={
           <>
-            {pct(p.pConfirm)} <span className="pb-unit">POI in {num(settings.horizonS)} s</span>
+            {pct(p.pConfirm)} <span className="pb-unit">POI in {durText(settings.horizonS)}</span>
           </>
         }
       >
         {q > 1 ? `a track: ${q} intercepts · ` : ""}
         {Number.isFinite(p.medianTrackMs) ? `typically after ${ms(p.medianTrackMs)}` : "typically never"}
-        {q > 1 && ` · first intercept ${pct(p.pWithin)} in ${num(settings.horizonS)} s`}
+        {q > 1 && ` · first intercept ${pct(p.pWithin)} in ${durText(settings.horizonS)}`}
       </Step>
       <div className="pb-todo">
         <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
@@ -324,15 +559,17 @@ function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usa
             type="button"
             className="link-button pb-anim-toggle"
             aria-expanded={anim}
-            aria-label={`${anim ? "Hide" : "Show"} ${p.mode.modeName}'s scan against our cycle`}
+            aria-label={`${anim ? "Hide" : "Show"} ${p.mode.modeName}'s POI explained`}
             onClick={() => setAnim((x) => !x)}
           >
-            {anim ? "▾" : "▸"} Its scan against our cycle
+            {anim ? "▾" : "▸"} What it means, how to raise it
           </button>
         )}
       </div>
       {anim && (
         <div className="pb-anim">
+          <PoiExplain p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
+          <h4 className="poi-anim-head">Its scan against our cycle</h4>
           <ScanAnimation plan={p} dwells={usable} bw={bandwidth} settings={settings} />
         </div>
       )}
@@ -341,7 +578,21 @@ function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usa
 }
 
 /** The Modes by Emitter: a line each — its worst Mode's chance as a bar, its problems — folded by default; opened, its Modes as steps, worst first, a page at a time. */
-function PlannerBoard({ plans, usable, settings, bandwidth, cycle }: { plans: ModePlan[]; usable: PlannerDwell[]; settings: PlannerSettings; bandwidth: number; cycle: number }) {
+function PlannerBoard({
+  plans,
+  usable,
+  settings,
+  bandwidth,
+  cycle,
+  onTry,
+}: {
+  plans: ModePlan[];
+  usable: PlannerDwell[];
+  settings: PlannerSettings;
+  bandwidth: number;
+  cycle: number;
+  onTry?: (dwells: PlannerDwell[], what: string) => void;
+}) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [shownCount, setShownCount] = useState<Map<string, number>>(new Map());
   const [openedIssues, setOpenedIssues] = useState<Set<string>>(new Set());
@@ -396,7 +647,7 @@ function PlannerBoard({ plans, usable, settings, bandwidth, cycle }: { plans: Mo
                   ))}
                 {!counts.has("not_covered") && [...counts.keys()].every((k) => k === "ok") && <span className="planner-issue good">all OK</span>}
               </span>
-              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: POI ${pct(worst.pConfirm)} within ${num(settings.horizonS)} s (a track: its confirmation quantity of intercepts)`}>
+              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: POI ${pct(worst.pConfirm)} within ${durText(settings.horizonS)} (a track: its confirmation quantity of intercepts)`}>
                 <span className={`pb-fill ${tone(worst.pConfirm)}`} style={{ width: `${Math.max(1, worst.pConfirm * 100)}%` }} />
               </span>
               <span className="pb-score">
@@ -441,7 +692,7 @@ function PlannerBoard({ plans, usable, settings, bandwidth, cycle }: { plans: Mo
                         {!folded && (
                           <>
                             {items.slice(0, n).map((p) => (
-                              <ModeSteps key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} />
+                              <ModeSteps key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
                             ))}
                             {items.length > n && (
                               <button type="button" className="button secondary small pb-more" onClick={() => setShownCount((m) => new Map(m).set(key, n + PAGE))}>
@@ -502,7 +753,7 @@ export function DwellPlanner({
       // Not kept: the defaults next time.
     }
   }
-  const numberSetting = (key: "pulses" | "beamwidthDeg" | "horizonS", label: string, unit: string, min: number, title: string) => (
+  const numberSetting = (key: "pulses" | "beamwidthDeg", label: string, unit: string, min: number, title: string) => (
     <label className="planner-setting" title={title}>
       {label}
       <input
@@ -567,7 +818,18 @@ export function DwellPlanner({
             </select>
           </label>
           {numberSetting("beamwidthDeg", "Default beamwidth", "°", 0.1, "For an Emitter with no beamwidth of its own (none on its scans): how long each scan lights the Platform. Each Emitter's own — its Mode's scan's, else the narrowest of its scans' — comes first.")}
-          {numberSetting("horizonS", "Within", "s", 0.1, "The time allowed to intercept")}
+          <label className="planner-setting" title="The time allowed for a track — up to 5 minutes">
+            Within
+            <select value={settings.horizonS} onChange={(e) => setSettings({ horizonS: Number(e.target.value) })} aria-label="Time allowed">
+              {[...new Set([...HORIZONS, settings.horizonS])]
+                .sort((a, b) => a - b)
+                .map((v) => (
+                  <option key={v} value={v}>
+                    {durText(v)}
+                  </option>
+                ))}
+            </select>
+          </label>
         </div>
       </div>
 
@@ -627,7 +889,7 @@ export function DwellPlanner({
             </p>
           )}
 
-          <PlannerBoard plans={shown} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} />
+          <PlannerBoard plans={shown} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={canEdit ? apply : undefined} />
           <details className="planner-model">
             <summary>How it works it out</summary>
             <ul>
@@ -652,17 +914,17 @@ export function DwellPlanner({
               </li>
               <li>
                 The cycle repeats; the scan may start at any moment. Each Mode is played from {72} starting moments: the share intercepted within{" "}
-                {num(settings.horizonS)} s, the median time, and — when some moments are never caught while others are — synchronism.
+                {durText(settings.horizonS)}, the median time, and — when some moments are never caught while others are — synchronism.
               </li>
               <li>
                 <strong>Scan-on-scan</strong>: each scan, the receiver&apos;s looks land a little further along it — by the scan period&apos;s remainder
                 after whole cycles. &ldquo;slides 12 ms/scan&rdquo; under the median says how far; flagged when that&apos;s so little that trying every
-                part of the scan takes longer than {num(settings.horizonS)} s, or when it&apos;s nothing (in step). <strong>Break the synchronism</strong>{" "}
-                tries one to three collects more on each dwell and keeps the best. ▸ Its scan against our cycle, under a Mode, plays its scan against the dwell cycle, with all 72 starting moments.
+                part of the scan takes longer than {durText(settings.horizonS)}, or when it&apos;s nothing (in step). <strong>Break the synchronism</strong>{" "}
+                tries one to three collects more on each dwell and keeps the best. ▸ What it means, how to raise it, under a Mode, says its POI in plain words, lists changes that would raise it (each with <strong>Try it</strong>), and plays its scan against the dwell cycle — the 72 marks round the dial are the starting moments, green with a track in time, amber later, red never.
               </li>
               <li>
                 The result is its <strong>probability of intercept (POI)</strong>: the share of starting moments that get a <strong>track</strong> within{" "}
-                {num(settings.horizonS)} s — its <strong>confirmation quantity</strong> of intercepts, each a look on its band long enough for the pulses
+                {durText(settings.horizonS)} — its <strong>confirmation quantity</strong> of intercepts, each a look on its band long enough for the pulses
                 that match it while its beam is on us (several looks in one pass of the beam are several intercepts; one look, one). The first intercept
                 alone is shown beside it. Changes keep dwell times whole numbers of their collects.
               </li>

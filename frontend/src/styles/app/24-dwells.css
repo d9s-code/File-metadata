@@ -336,3 +336,26 @@ label.dwell-bandwidth { display: inline-flex; flex-direction: row; align-items: 
 .scan-start { border: 1px solid var(--border-subtle, var(--border)); border-radius: 6px; padding: 0.55rem 0.8rem; font-size: 0.86rem; }
 .scan-start ul { list-style: none; margin: 0.35rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
 .scan-start-who { display: inline-block; min-width: 6.5rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+
+/* POI in plain words, and how to raise it */
+.poi-explain { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0.9rem; margin-bottom: 0.9rem; }
+.poi-explain h4, .poi-anim-head { margin: 0 0 0.4rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.poi-anim-head { margin-top: 0.2rem; }
+.poi-words, .poi-raise { border: 1px solid var(--border-subtle, var(--border)); border-radius: 6px; padding: 0.65rem 0.85rem; font-size: 0.9rem; line-height: 1.5; }
+.poi-words p { margin: 0 0 0.45rem; }
+.poi-headline { font-size: 0.98rem; }
+.poi-headline .pb-pct { margin-right: 0.15rem; }
+.poi-why { font-weight: 600; }
+.poi-raise ul { list-style: none; margin: 0 0 0.4rem; padding: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+.poi-raise li { display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 0.75rem; align-items: center; border-bottom: 1px solid var(--border-subtle, var(--border)); padding-bottom: 0.4rem; }
+.poi-raise li:last-child { border-bottom: 0; }
+.poi-option { grid-column: 1; }
+.poi-gain { grid-column: 1; font-family: var(--mono); font-size: 0.82rem; }
+.poi-gain strong.good { color: var(--badge-green-fg); }
+.poi-gain strong.warn { color: var(--badge-amber-fg); }
+.poi-gain strong.bad { color: var(--badge-red-fg); }
+.poi-raise li > button { grid-column: 2; grid-row: 1 / span 2; }
+.poi-raise > p { margin: 0; font-size: 0.8rem; }
+.scan-ticks-caption { display: block; max-width: 15rem; font-size: 0.75rem; line-height: 1.35; margin-top: 0.2rem; }
+.scan-tick:hover line + line { stroke-width: 4; }
+@media (max-width: 1100px) { .poi-explain { grid-template-columns: 1fr; } }

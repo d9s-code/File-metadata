@@ -17,11 +17,11 @@ const INK = "var(--viz-ink-muted)";
 const GOOD = "var(--badge-green-fg)";
 const WARN = "var(--badge-amber-fg)";
 const BAD = "var(--badge-red-fg, #ff8080)";
-const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 5, 10];
+const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50];
 /** The time axis the lanes, the POI curve and the starting moments share (viewBox units), so their times line up. */
 const AXIS = { width: 1200, left: 150, right: 1130, never: 1170 };
 
-const msText = (ms: number) => timeText(ms * 1000);
+const msText = (ms: number) => (ms >= 60_000 ? `${Number((ms / 60_000).toFixed(ms >= 600_000 ? 0 : 1))} min` : timeText(ms * 1000));
 const pctText = (v: number) => `${Math.round(v * 100)}%`;
 /** The probability of intercept by time t: the share of starting moments (weighted) with a track by then — its
  * confirmation quantity of intercepts (`c`) — or, `first`, with a first intercept (`t`). */
@@ -89,6 +89,12 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
     return () => cancelAnimationFrame(raf);
   }, [playing, speed, span]);
 
+  // Each starting moment's outcome: when it has a track (the worst part of its RF), Infinity never.
+  const outcome = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const x of p.samples) if (x.phase >= 0) m.set(x.phase, Math.max(m.get(x.phase) ?? -Infinity, x.c));
+    return m;
+  }, [p]);
   if (!tl) return <p className="hint-text">No dwells to play it against.</p>;
   const cycle = tl.cycleMs;
   const T = tl.periodMs;
@@ -110,6 +116,51 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
   const half = scanning ? Math.max(4, (180 * ill!) / T!) : 180;
   // ----- Our cycle's dial
   const handAngle = (pos / cycle) * 360;
+  // ----- The starting moments, round the dial they're about: where its beam points when we start listening
+  // (scanning), else where we start in our cycle.
+  const startAngle = (j: number) => {
+    if (scanning) {
+      const b0 = ((j + 0.5) / PHASES) * T! - T!;
+      return mod((-(b0 + ill! / 2) / T!) * 360, 360);
+    }
+    return ((j + 0.5) / PHASES) * 360;
+  };
+  const tickColour = (c: number | undefined) => (c == null || !Number.isFinite(c) ? BAD : c <= horizon ? GOOD : WARN);
+  const ticks = (
+    <g className="scan-ticks">
+      {Array.from({ length: PHASES }, (_, j) => {
+        const a = (startAngle(j) * Math.PI) / 180;
+        const cur = j === tl.phase;
+        const r0 = R + 3;
+        const r1 = R + (cur ? 13 : 9);
+        const c = outcome.get(j);
+        return (
+          <g key={j} className="scan-tick" onClick={() => setPhase(j)} style={{ cursor: "pointer" }}>
+            <title>{`Start ${j + 1} of ${PHASES}${scanning ? `: its beam ${Math.round(startAngle(j))}° round from us` : `: ${msText(((j + 0.5) / PHASES) * cycle)} into our cycle`} — ${c != null && Number.isFinite(c) ? `a track at ${msText(c)}` : "never a track"}. Click to play it.`}</title>
+            <line x1={C + (r0 - 4) * Math.sin(a)} y1={C - (r0 - 4) * Math.cos(a)} x2={C + (R + 14) * Math.sin(a)} y2={C - (R + 14) * Math.cos(a)} stroke="transparent" strokeWidth="7" />
+            <line
+              x1={C + r0 * Math.sin(a)}
+              y1={C - r0 * Math.cos(a)}
+              x2={C + r1 * Math.sin(a)}
+              y2={C - r1 * Math.cos(a)}
+              stroke={tickColour(c)}
+              strokeWidth={cur ? 3.5 : 2}
+              strokeLinecap="round"
+            />
+          </g>
+        );
+      })}
+    </g>
+  );
+  const share = (pick: (c: number) => boolean) => p.samples.reduce((n, x) => (pick(x.c) ? n + x.w : n), 0);
+  const ticksCaption = (
+    <span className="scan-ticks-caption">
+      Round it, {PHASES} marks: {scanning ? "where its beam can be pointing" : "where in our cycle we can be"} when we start listening.{" "}
+      <span style={{ color: GOOD }}>■</span> a track within {msText(horizon)} ({pctText(share((c) => c <= horizon))}) · <span style={{ color: WARN }}>■</span> later ·{" "}
+      <span style={{ color: BAD }}>■</span> never{" "}
+      — click one to play it.
+    </span>
+  );
 
   const replay = () => {
     setT(0);
@@ -120,7 +171,8 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
     <div className="scan-anim">
       <div className="scan-anim-stage">
         <figure className="scan-dial">
-          <svg viewBox="0 0 200 200" role="img" aria-label={`${p.mode.modeName}'s scan: its beam sweeping past the Platform`}>
+          <svg viewBox="-8 -8 216 216" role="img" aria-label={`${p.mode.modeName}'s scan: its beam sweeping past the Platform`}>
+            {scanning && ticks}
             <circle cx={C} cy={C} r={R} fill="none" stroke={OFF} strokeWidth="1.5" />
             {scanning ? (
               <path
@@ -144,7 +196,7 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
             {/* The Platform, at the top. */}
             <circle cx={C} cy={C - R} r={beamOn ? 8 : 6} fill={beamOn ? BEAM : "var(--card-bg)"} stroke={beamOn ? "var(--text)" : INK} strokeWidth="1.5" />
             {flash && <circle cx={C} cy={C - R} r={14} fill="none" stroke="var(--text)" strokeWidth="2.5" className="scan-flash" />}
-            <text x={C} y={C - R - 14} textAnchor="middle" fontSize="10" fill={INK}>
+            <text x={C} y={C - R + 24} textAnchor="middle" fontSize="10" fill={INK}>
               Platform
             </text>
             <circle cx={C} cy={C} r="3" fill={INK} />
@@ -153,11 +205,13 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
             <strong>The radar&apos;s scan</strong>
             <span>{scanning ? `every ${msText(T!)} · beam on us ${msText(ill!)}` : "on the Platform all the time"}</span>
             <span className={beamOn ? "scan-state on" : "scan-state"}>{beamOn ? "● Beam on us" : "○ Beam elsewhere"}</span>
+            {scanning && ticksCaption}
           </figcaption>
         </figure>
 
         <figure className="scan-dial">
-          <svg viewBox="0 0 200 200" role="img" aria-label="Our dwell cycle going round, the dwells on its band lit">
+          <svg viewBox="-8 -8 216 216" role="img" aria-label="Our dwell cycle going round, the dwells on its band lit">
+            {!scanning && ticks}
             {tl.ring.map((d) => {
               const a = (d.start / cycle) * 360;
               const b = ((d.start + d.length) / cycle) * 360;
@@ -199,6 +253,7 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
             <span className={listening ? "scan-state on" : "scan-state"}>
               {at ? (listening ? `● Listening on its band (dwell ${at.n})` : `○ Listening elsewhere (dwell ${at.n}, ${at.freqMhz} MHz)`) : ""}
             </span>
+            {!scanning && ticksCaption}
           </figcaption>
         </figure>
 
@@ -293,7 +348,6 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
       </div>
       <StartingMoment tl={tl} q={q} horizon={horizon} worst={phase == null} />
 
-      <StartsStrip plan={p} horizon={horizon} phase={tl.phase} spanMs={tl.spanMs} onPick={setPhase} />
     </div>
   );
 }
@@ -523,76 +577,5 @@ function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: num
         the pulses that match it while the beam is on us.{q > 1 ? " Dashed: the first intercept." : ""}
       </text>
     </svg>
-  );
-}
-
-/** Every starting moment as a dot at when it has its track: inside the time allowed, after it, or never. */
-function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePlan; horizon: number; phase: number; spanMs: number; onPick: (j: number) => void }) {
-  // The same time axis as above; a later one (past what's drawn) at its end, a never one in a column of its own.
-  const xMax = spanMs;
-  const { width, left, right, never: neverX } = AXIS;
-  const x = (v: number) => (Number.isFinite(v) ? left + (Math.min(v, xMax) / xMax) * (right - left) : neverX);
-  // Stacked in columns of 7 px so none hides another.
-  const stacks = new Map<number, number>();
-  const dots = p.samples.map((s) => {
-    const col = Math.round(x(s.c) / 7);
-    const k = stacks.get(col) ?? 0;
-    stacks.set(col, k + 1);
-    return { ...s, cx: col * 7, k };
-  });
-  const tallest = Math.max(1, ...stacks.values());
-  const base = 18 + Math.min(tallest, 9) * 7;
-  const height = base + 30;
-  const within = p.samples.filter((s) => s.c <= horizon).reduce((n, s) => n + s.w, 0);
-  const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
-  const pct = (v: number) => `${Math.round(v * 100)}%`;
-  return (
-    <div className="scan-starts">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="When each starting moment has a track">
-        <text x={left - 8} y={base - 2} textAnchor="end" fontSize="11" fill={INK}>
-          {PHASES} starting moments
-        </text>
-        <rect x={left} y={10} width={x(horizon) - left} height={base - 6} fill={GOOD} opacity="0.06" />
-        <line x1={x(horizon)} x2={x(horizon)} y1={6} y2={base + 4} stroke={WARN} strokeDasharray="4 3" />
-        <text x={x(horizon) + 4} y={14} fontSize="10" fill={WARN}>
-          {msText(horizon)} allowed
-        </text>
-        {Number.isFinite(p.medianTrackMs) && (
-          <g>
-            <line x1={x(p.medianTrackMs)} x2={x(p.medianTrackMs)} y1={10} y2={base + 4} stroke="var(--text)" strokeDasharray="2 3" />
-            <text x={x(p.medianTrackMs)} y={base + 26} textAnchor="middle" fontSize="10" fill="var(--text)">
-              typically {msText(p.medianTrackMs)}
-            </text>
-          </g>
-        )}
-        {dots.map((d, i) => (
-          <circle
-            key={i}
-            cx={d.cx}
-            cy={base - Math.min(d.k, 8) * 7}
-            r={d.phase === phase ? 4.5 : 3}
-            fill={!Number.isFinite(d.c) ? BAD : d.c <= horizon ? GOOD : WARN}
-            stroke={d.phase === phase ? "var(--text)" : "none"}
-            strokeWidth="1.5"
-            style={{ cursor: d.phase >= 0 ? "pointer" : undefined }}
-            onClick={() => d.phase >= 0 && onPick(d.phase)}
-          >
-            <title>{`Starting moment ${d.phase + 1}: ${Number.isFinite(d.c) ? `a track at ${msText(d.c)}` : "never a track"}${Number.isFinite(d.t) && q > 1 ? ` (first intercept at ${msText(d.t)})` : ""} — click to play it`}</title>
-          </circle>
-        ))}
-        <line x1={left} x2={right} y1={base + 8} y2={base + 8} stroke="var(--viz-axis)" />
-        <text x={left} y={base + 26} fontSize="10" fill={INK}>
-          0
-        </text>
-        <text x={neverX} y={base + 26} textAnchor="middle" fontSize="10" fill={BAD}>
-          never
-        </text>
-      </svg>
-      <p className="hint-text">
-        Each dot is one moment its scan could start against our cycle, at when it has a track ({q} intercept{q === 1 ? "" : "s"}): <strong>{pct(within)}</strong> are within
-        the {msText(horizon)} allowed (green) — that&apos;s its POI; half have one by <strong>{Number.isFinite(p.medianTrackMs) ? msText(p.medianTrackMs) : "never"}</strong>{" "}
-        (typically).{p.samples.some((s) => !Number.isFinite(s.c)) ? " Red: never a track — in step with its scan." : ""} Click a dot to play that one.
-      </p>
-    </div>
   );
 }

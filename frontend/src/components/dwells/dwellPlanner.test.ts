@@ -356,3 +356,11 @@ describe("a track: its confirmation quantity of intercepts", () => {
     expect(three.medianTrackMs).toBeGreaterThan(three.medianMs);
   });
 });
+
+describe("dwells for RF nothing reaches", () => {
+  it("puts one on a Mode at a single frequency", () => {
+    const p = planMode(mode({ rf: [9400, 9400] }), [dwell(3000, 100)], 3, S);
+    const added = addForUncovered([dwell(3000, 100)], [p], 3, S);
+    expect(added.map((d) => d.freq_mhz)).toEqual([3000, 9400]);
+  });
+});

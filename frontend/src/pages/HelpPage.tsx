@@ -1457,11 +1457,14 @@ export function HelpPage() {
             pulses?), <strong>③ Back on its band</strong> (how often we listen on its band — only the dwells there count — while
             its beam is on us), <strong>④ Result</strong> — its <strong>POI</strong>: the chance of a <strong>track</strong> within the time allowed, a track being its{" "}
             <em>confirmation quantity</em> of intercepts, each enough good pulses to match the library — and how long it typically takes.
-            Big Emitters show 25 Modes at a time. <strong>▸ Its scan against our cycle</strong> plays it out: its beam sweeping
+            Big Emitters show 25 Modes at a time; the time allowed goes from 1 s up to 5 min. <strong>▸ What it means, how to raise it</strong>{" "}
+            says its POI <strong>in plain words</strong> and why it is what it is, lists changes worked out to raise it (each with{" "}
+            <strong>Try it</strong>, which changes the unsaved dwells), and plays it out: its beam sweeping
             past the Platform beside our dwell cycle going round, the intercepts as they happen, the{" "}
             <strong>probability of intercept</strong> climbing over time (its value at the time allowed is the Result; 100% means every
             way its scan and our cycle can line up has given a track by then), what the starting moment played means for the radar and
-            our dwells, and all 72 starting moments as dots — the green ones are its POI; click one to play it.
+            our dwells, and all 72 starting moments as marks round the radar&apos;s dial, where its beam points when we start — green a track
+            in time (its POI), amber later, red never; click one to play it.
           </p>
           <p>
             The <strong>Cycle</strong> badge at the top of the chart says how long one pass through all the dwells

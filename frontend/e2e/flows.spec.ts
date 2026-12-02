@@ -1072,11 +1072,13 @@ test("Pulse groups and timelines: a Mode in groups drawn, an operational mode's 
   await planner.locator(".pb-head").first().click();
   const row = planner.getByRole("group", { name: "Mode PRF A" });
   await expect(row).toContainText("in TRACK's timeline");
-  // Its scan against our cycle, played: both dials, the timeline, the 72 starting moments.
-  await row.getByRole("button", { name: "Show PRF A's scan against our cycle" }).click();
+  // What its POI means, how to raise it, and its scan against our cycle, played: both dials, the timeline, the 72 starting moments round the dial.
+  await row.getByRole("button", { name: "Show PRF A's POI explained" }).click();
+  await expect(row).toContainText("In plain words");
+  await expect(row.locator(".poi-words")).toContainText(/POI \d+%/);
   await expect(page.getByRole("img", { name: "PRF A against the dwell cycle over time" })).toBeVisible();
   await expect(row.getByRole("img", { name: /Our dwell cycle going round/ })).toBeVisible();
-  await expect(row.getByRole("img", { name: "When each starting moment has a track" })).toBeVisible();
+  await expect(row.locator(".scan-tick")).toHaveCount(72);
   // The probability of intercept over time, up to the playhead, and its value in the time allowed.
   await expect(row.getByRole("img", { name: /^Probability of intercept over time: .* by 10 s$/ })).toBeVisible();
   await expect(row.locator(".scan-live")).toContainText("POI");
