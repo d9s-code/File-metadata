@@ -58,10 +58,9 @@ export function PlannerInputsCard({
   // What's missing, each once, with how many Modes it touches.
   const gaps = new Map<string, { count: number; fix?: InputFix }>();
   for (const r of rows)
-    for (const [kind, fix] of [
-      ...r.defaults.map((d) => [d, d.startsWith("default") ? "details" : d.startsWith("no PRI") ? "mode" : r.scan.fix] as const),
-    ]) {
-      const g = gaps.get(kind) ?? { count: 0, fix: fix as InputFix | undefined };
+    for (const kind of r.defaults) {
+      const fix: InputFix | undefined = kind.startsWith("default") ? "details" : kind.startsWith("no PRI") ? "mode" : r.scan.fix;
+      const g = gaps.get(kind) ?? { count: 0, fix };
       g.count += 1;
       gaps.set(kind, g);
     }
