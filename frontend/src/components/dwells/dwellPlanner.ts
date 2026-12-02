@@ -132,6 +132,12 @@ export interface ModePlan {
   /** Share of starting phases never caught, however long (weighted), when others are. */
   lockedOut: number;
   issue: Issue;
+  /** The scan period, ms, the result is for (the worst of its range; null: not scanning). */
+  periodMs: number | null;
+  /** From each starting moment (each part of its RF, by width): when it's first intercepted, ms (Infinity: never). */
+  samples: { t: number; w: number; phase: number }[];
+  /** The longest look at it there is — a dwell (or collect) reaching it, ms (null: none). */
+  longestLookMs: number | null;
   /** A Mode that can be in several scans: how it fared in each (worst first) — this plan is the worst's. */
   scanOptions?: { scanName: string | null; scanFromOperational: string | null; issue: Issue; pWithin: number; medianMs: number }[];
 }
@@ -246,7 +252,7 @@ function firstHit(a: number, b: number, ws: Window[], cycle: number, need: numbe
   return best;
 }
 
-const PHASES = 72;
+export const PHASES = 72;
 
 /** On/off periods: on for `on` ms, then off for `off`, from `phase`. */
 export interface Gate {
@@ -460,11 +466,20 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   const recommendedMs = covering.length || coverage === 0 ? wholeCollects(need, s.within === "collect" ? 0 : collect) : null;
 
   // Worst over the scan periods it may have; each scored over its RF parts.
-  let worst: { pWithin: number; pConfirm: number; median: number; lockedOut: number; revisit: number | null; illumination: number | null } | null = null;
+  let worst: {
+    pWithin: number;
+    pConfirm: number;
+    median: number;
+    lockedOut: number;
+    revisit: number | null;
+    illumination: number | null;
+    T: number | null;
+    samples: { t: number; w: number; phase: number }[];
+  } | null = null;
   for (const T of ps ?? [null]) {
     const illumination = T == null ? null : illuminationOf(T);
     const longLimit = Math.min(600_000, Math.max(horizon, 40 * Math.max(T ?? 0, cycle)));
-    const samples: { t: number; w: number }[] = [];
+    const samples: { t: number; w: number; phase: number }[] = [];
     let pWithin = 0;
     let pConfirm = 0;
     let lockedOut = 0;
@@ -475,14 +490,14 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
       const gap = longestGap(ws, cycle);
       if (gap != null) revisit = revisit == null ? gap : Math.max(revisit, gap);
       if (!ws.length || (illumination != null && illumination + EPS < need)) {
-        samples.push({ t: Infinity, w });
+        samples.push({ t: Infinity, w, phase: -1 });
         continue;
       }
       const { first, confirm } = play(ws, cycle, need, { illumination, periodMs: T, looks }, onOffMs, q, longLimit);
       const share = w / first.length;
       const caughtAtAll = first.some((t) => Number.isFinite(t));
       for (let k = 0; k < first.length; k++) {
-        samples.push({ t: first[k], w: share });
+        samples.push({ t: first[k], w: share, phase: k });
         if (first[k] <= horizon) pWithin += share;
         if (confirm[k] <= horizon) pConfirm += share;
         if (!Number.isFinite(first[k]) && caughtAtAll) lockedOut += share;
@@ -491,12 +506,12 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
     // A blanked share of bearings: never lit there, so never caught.
     if (blanked > 0) {
       for (const x of samples) x.w *= 1 - blanked;
-      samples.push({ t: Infinity, w: blanked });
+      samples.push({ t: Infinity, w: blanked, phase: -1 });
       pWithin *= 1 - blanked;
       pConfirm *= 1 - blanked;
     }
     const median = weightedMedian(samples);
-    const r = { pWithin, pConfirm, median, lockedOut, revisit, illumination };
+    const r = { pWithin, pConfirm, median, lockedOut, revisit, illumination, T, samples };
     if (!worst || r.pWithin < worst.pWithin - EPS) worst = r;
   }
   const w = worst!;
@@ -529,6 +544,17 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
     needMs: need,
     recommendedMs,
     revisitMs: w.revisit,
+    periodMs: w.T,
+    samples: w.samples,
+    longestLookMs: covering.length
+      ? Math.max(
+          ...covering.map((i) => {
+            const d = dwells[i];
+            const f = reached.share?.get(i) ?? 1;
+            return f * (s.within === "collect" && d.collect_time_ms > 0 ? d.collect_time_ms : d.dwell_time_ms);
+          }),
+        )
+      : null,
     illuminationMs: w.illumination,
     illuminationFrom: w.illumination == null ? null : fromScan != null ? "scan" : own != null ? "emitter" : "beamwidth",
     slideMs: sos?.slideMs ?? null,
@@ -559,9 +585,24 @@ export interface ModeTimeline {
   phase: number;
   /** The scan period it's drawn at, ms (null: not scanning). */
   periodMs: number | null;
+  /** Where in its cycle the receiver is at time 0, ms: at time t it's at (t + shift) mod cycle. */
+  shiftMs: number;
+  /** Every dwell of the cycle, in order: where it sits, and whether it reaches the Mode (and is long enough). */
+  ring: { n: number; start: number; length: number; freqMhz: number; covers: boolean; enough: boolean }[];
+  /** The beam's time on the Platform each scan, ms (null: all the time), and when one starts: beams start at beamStartMs + k × period. */
+  illuminationMs: number | null;
+  beamStartMs: number | null;
 }
 
-export function modeTimeline(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerSettings, phase?: number): ModeTimeline | null {
+export function modeTimeline(
+  m: PlannerMode,
+  dwells: PlannerDwell[],
+  bw: number,
+  s: PlannerSettings,
+  phase?: number,
+  /** The scan period to draw it at, ms (default: the middle of its range). */
+  periodMs?: number | null,
+): ModeTimeline | null {
   const usable = dwells.filter((d) => d.freq_mhz > 0 && d.dwell_time_ms > 0);
   const starts: number[] = [];
   let cycle = 0;
@@ -577,7 +618,7 @@ export function modeTimeline(m: PlannerMode, dwells: PlannerDwell[], bw: number,
   const ws = windows(usable, starts, covering, need, s.within, reached.share);
   const all = covering.map((i) => ({ start: starts[i], length: usable[i].dwell_time_ms, enough: ws.some((w) => w.start >= starts[i] - EPS && w.start < starts[i] + usable[i].dwell_time_ms) }));
   const ps = periods(m.scanS);
-  const T = ps ? ps[Math.floor(ps.length / 2)] : null;
+  const T = periodMs !== undefined && ps ? periodMs : ps ? ps[Math.floor(ps.length / 2)] : null;
   const set = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
   const own = set(m.scanIlluminationMs) ?? set(m.illuminationTimeMs);
   const illumination = T == null ? null : Math.min(T, own ?? (T * beamOf(m, s)) / 360);
@@ -619,7 +660,16 @@ export function modeTimeline(m: PlannerMode, dwells: PlannerDwell[], bw: number,
       }
   }
   const on = onOffMs ? onParts(shift, shift + span, gateFor(onOffMs, j)).map(([a, b]) => [a - shift, b - shift] as [number, number]) : null;
-  return { spanMs: span, cycleMs: cycle, needMs: need, receiver, beams, on, hits, phase: j, periodMs: T };
+  const ring = usable.map((d, i) => ({
+    n: i + 1,
+    start: starts[i],
+    length: d.dwell_time_ms,
+    freqMhz: d.freq_mhz,
+    covers: covering.includes(i),
+    enough: ws.some((w) => w.start >= starts[i] - EPS && w.start < starts[i] + d.dwell_time_ms),
+  }));
+  const beamStartMs = illumination != null && T != null ? ((j + 0.5) / PHASES) * T - T : null;
+  return { spanMs: span, cycleMs: cycle, needMs: need, receiver, beams, on, hits, phase: j, periodMs: T, shiftMs: shift, ring, illuminationMs: illumination, beamStartMs };
 }
 
 const ISSUE_ORDER: Issue[] = ["not_covered", "too_short", "illumination_too_short", "synchronism", "partly_covered", "slow", "ok"];

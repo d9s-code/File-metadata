@@ -1451,9 +1451,14 @@ export function HelpPage() {
             one to three collects more on each dwell and keeps the one that helps most). Under each Mode&apos;s median,{" "}
             <strong>scan-on-scan</strong>: how far the receiver&apos;s looks slide along its scan each time round
             (&ldquo;slides 100 ms/scan&rdquo;) — ⚠ when that&apos;s too little to try every part of the scan in time, or
-            nothing (&ldquo;in step&rdquo;). <strong>▸</strong> beside a Mode draws its <strong>timeline</strong> against the
-            cycle: the receiver on its RF, the beam on the Platform, when it transmits, and each intercept — from the worst
-            starting moment, or any one on the slider.
+            nothing (&ldquo;in step&rdquo;). It&apos;s shown <strong>one line per Emitter</strong> — its worst Mode&apos;s chance as
+            a bar — folded until you open it; then its Modes, grouped by problem, each as the four steps of an intercept:{" "}
+            <strong>① Heard</strong> (do the dwells reach its RF?), <strong>② Long enough</strong> (is a look long enough for the
+            pulses?), <strong>③ Back on its band</strong> (how often we listen on its band — only the dwells there count — while
+            its beam is on us), <strong>④ Result</strong> (its chance within the time allowed, and how long it typically takes).
+            Big Emitters show 25 Modes at a time. <strong>▸ Its scan against our cycle</strong> plays it out: its beam sweeping
+            past the Platform beside our dwell cycle going round, the intercepts as they happen, and all 72 starting moments as
+            dots — the green ones are its chance; click one to play it.
           </p>
           <p>
             The <strong>Cycle</strong> badge at the top of the chart says how long one pass through all the dwells

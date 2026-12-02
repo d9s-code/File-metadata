@@ -9,6 +9,7 @@ import {
   lengthenShort,
   needMs,
   plan,
+  modeTimeline,
   planMode,
   roundToCollects,
   uncoveredParts,
@@ -306,5 +307,30 @@ describe("a Mode that can be in several scans", () => {
     ]);
     // One scan only: no options listed.
     expect(planMode(fine, dwells, 10, S).scanOptions).toBeUndefined();
+  });
+});
+
+describe("what the result is made of", () => {
+  it("is when each starting moment is first intercepted: the chance is the share within the time allowed", () => {
+    const dwells = [dwell(9400, 100), dwell(3000, 600)];
+    const p = planMode(mode({ scanS: [2, 2], illuminationTimeMs: 50 }), dwells, 10, S);
+    expect(p.periodMs).toBe(2000);
+    expect(p.samples).toHaveLength(72);
+    const within = p.samples.filter((x) => x.t <= S.horizonS * 1000).reduce((n, x) => n + x.w, 0);
+    expect(within).toBeCloseTo(p.pWithin, 9);
+    expect(p.longestLookMs).toBe(100);
+  });
+
+  it("draws the cycle as a ring, the dwells on its band marked, and where the beam starts", () => {
+    const dwells = [dwell(9400, 100), dwell(3000, 600)];
+    const tl = modeTimeline(mode({ scanS: [2, 2], illuminationTimeMs: 50 }), dwells, 10, S, 5, 2000)!;
+    expect(tl.ring.map((d) => [d.n, d.start, d.covers, d.enough])).toEqual([
+      [1, 0, true, true],
+      [2, 100, false, false],
+    ]);
+    expect(tl.periodMs).toBe(2000);
+    expect(tl.illuminationMs).toBe(50);
+    // Beams start at beamStartMs + k × period (the second drawn: the first may be cut at 0).
+    expect(((tl.beams![1][0] - tl.beamStartMs!) % 2000 + 2000) % 2000).toBeCloseTo(0, 6);
   });
 });

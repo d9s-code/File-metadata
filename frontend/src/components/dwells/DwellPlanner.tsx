@@ -1,11 +1,11 @@
-import { Fragment, useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { platformCoverageApi, type CoverageMode, type EmitterCoverage } from "../../api/platforms";
 import { num } from "./DwellChart";
 import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
-import { PlannerTimeline } from "./PlannerTimeline";
+import { ScanAnimation } from "./ScanAnimation";
 import {
   DEFAULT_SETTINGS,
   addForUncovered,
@@ -193,6 +193,273 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
   }
 }
 
+const PAGE = 25;
+const tone = (v: number) => (v >= 0.9 ? "good" : v >= 0.5 ? "warn" : "bad");
+
+/** Where its illumination time comes from, short and in full. */
+function illuminationNote(p: ModePlan, settings: PlannerSettings): { short: string; title: string } | null {
+  if (!p.illuminationFrom) return null;
+  if (p.illuminationFrom === "scan")
+    return {
+      short: `from its scan ${p.mode.scanName}`,
+      title: `Worked out from its scan ${p.mode.scanName} (${patternName(p.mode.scanPattern ?? "")})${p.mode.scanFrom === "operational" ? `, its operational mode ${p.mode.scanFromOperational}'s` : ""}`,
+    };
+  if (p.illuminationFrom === "emitter")
+    return { short: "its Emitter's", title: `Its Emitter's illumination time${p.mode.scanName ? ` (its scan, ${p.mode.scanName}, can't work one out)` : " (it has no scan)"}` };
+  return {
+    short: `${num(beamOf(p.mode, settings))}° beam${p.mode.beamFrom ? "" : ", default"}`,
+    title: `Scan period × ${num(beamOf(p.mode, settings))}° ÷ 360° — ${
+      p.mode.beamFrom === "scan"
+        ? `the beamwidth of its scan, ${p.mode.scanName}`
+        : p.mode.beamFrom === "emitter"
+          ? "its Emitter's beamwidth (the narrowest of its scans)"
+          : "the planner's default beamwidth: its Emitter has none — give one of its scans a beamwidth"
+    }`,
+  };
+}
+
+/** RF ranges merged where they touch or overlap: "8700–8780, 9000–9080 MHz" (the first few). */
+function mergedRanges(rfs: [number, number][]): string {
+  const sorted = [...rfs].sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const [lo, hi] of sorted) {
+    const last = out[out.length - 1];
+    if (last && lo <= last[1] + 25) last[1] = Math.max(last[1], hi);
+    else out.push([lo, hi]);
+  }
+  const shown = out.slice(0, 4).map(([a, b]) => `${num(a)}–${num(b)}`);
+  return `${shown.join(", ")}${out.length > 4 ? ` and ${out.length - 4} more` : ""} MHz`;
+}
+
+/** One step of an intercept: its number, what it asks, the value, a line on it. */
+function Step({ n, name, state, value, children }: { n: number; name: string; state: "good" | "warn" | "bad" | "none"; value: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className={`pb-step ${state}`}>
+      <span className="pb-step-name">
+        <span className="pb-step-n">{n}</span>
+        {name}
+      </span>
+      <span className="pb-step-value">{value}</span>
+      {children && <span className="pb-step-expl">{children}</span>}
+    </div>
+  );
+}
+
+/** One Mode as the four steps of an intercept — heard, long enough, back on its band often enough, the result — and what to do. */
+function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usable: PlannerDwell[]; settings: PlannerSettings; bandwidth: number; cycle: number }) {
+  const [anim, setAnim] = useState(false);
+  const heard = p.coverage === 0 ? "bad" : p.coverage < 1 - 1e-9 ? "warn" : "good";
+  const longEnough = p.coverage === 0 ? "none" : p.issue === "too_short" ? "bad" : "good";
+  const often =
+    p.coverage === 0 || p.issue === "too_short"
+      ? "none"
+      : p.issue === "synchronism" || p.issue === "illumination_too_short"
+        ? "bad"
+        : p.issue === "slow"
+          ? "warn"
+          : "good";
+  const result = p.coverage === 0 ? "bad" : tone(p.pWithin);
+  const gaps = p.coverage > 0 && p.coverage < 1 ? uncoveredParts(p.mode.rf, usable, bandwidth) : [];
+  const ill = illuminationNote(p, settings);
+  const scanText = p.illuminationMs == null ? "its beam is on us all the time" : `its beam is on us ${ms(p.illuminationMs)}${p.periodMs ? ` every ${ms(p.periodMs)}` : ""}`;
+  const meta = [
+    p.mode.priority != null ? `priority ${p.mode.priority}` : null,
+    emissionNote(p.mode),
+    p.scanOptions && p.scanOptions.length > 1 ? `worst of ${p.scanOptions.length} scans: ${p.scanOptions[0].scanName ?? "EW Group's"}` : null,
+  ].filter(Boolean);
+  return (
+    <div className={`pb-mode ${ISSUE[p.issue].tone}`} role="group" aria-label={`Mode ${p.mode.modeName}`}>
+      <div className="pb-mode-name">
+        <Link to={`/emitters/${p.mode.emitterId}?tab=modes&mode=${encodeURIComponent(p.mode.modeName)}`} title="Open it in its Emitter">
+          <strong>{p.mode.modeName}</strong>
+        </Link>
+        <span className="mono">{mhz(p.mode.rf)}</span>
+        {meta.length > 0 && <span className="hint-text">{meta.join(" · ")}</span>}
+      </div>
+      <Step n={1} name="Heard" state={heard} value={pct(p.coverage)}>
+        {p.coverage === 0
+          ? "no dwell reaches its RF"
+          : `${p.covering.length === 1 ? "dwell" : "dwells"} ${p.covering.map((i) => i + 1).join(", ")}${gaps.length ? ` · not ${gaps.slice(0, 2).map((g) => mhz([g.lo, g.hi])).join(", ")}` : p.covering.length === 1 ? " reaches all of it" : " reach all of it"}`}
+      </Step>
+      <Step
+        n={2}
+        name="Long enough"
+        state={longEnough}
+        value={p.longestLookMs == null ? "—" : `${ms(p.longestLookMs)} ${p.issue === "too_short" ? "<" : "≥"} ${ms(p.needMs)}`}
+      >
+        {p.longestLookMs == null ? null : `its longest ${settings.within === "collect" ? "collect" : "dwell"} vs the time ${settings.pulses} pulses take`}
+      </Step>
+      <Step n={3} name="Back on its band" state={often} value={p.revisitMs == null ? "—" : `every ${ms(p.revisitMs)}`}>
+        {p.revisitMs == null ? null : (
+          <>
+            {scanText}
+            {ill && <span title={ill.title}> ({ill.short})</span>}
+            {p.issue === "synchronism" && ` — in step: ${pct(p.lockedOut)} of moments never caught`}
+            {p.issue === "illumination_too_short" && " — shorter than it needs"}
+            {p.slideMs != null && p.slideMs > 0 && p.issue !== "synchronism" && ` · our looks slide ${ms(p.slideMs)} a scan`}
+            <ScanNote mode={p.mode} />
+          </>
+        )}
+      </Step>
+      <Step
+        n={4}
+        name="Result"
+        state={result}
+        value={
+          <>
+            {pct(p.pWithin)} <span className="pb-unit">in {num(settings.horizonS)} s</span>
+          </>
+        }
+      >
+        {Number.isFinite(p.medianMs) ? `typically after ${ms(p.medianMs)}` : "typically never"}
+        {(p.mode.confirmationQuantity ?? 1) > 1 && ` · ×${p.mode.confirmationQuantity}: ${pct(p.pConfirm)}`}
+      </Step>
+      <div className="pb-todo">
+        <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
+        <span className="planner-advice">{advice(p, usable, settings, cycle, bandwidth)}</span>
+        {p.coverage > 0 && (
+          <button
+            type="button"
+            className="link-button pb-anim-toggle"
+            aria-expanded={anim}
+            aria-label={`${anim ? "Hide" : "Show"} ${p.mode.modeName}'s scan against our cycle`}
+            onClick={() => setAnim((x) => !x)}
+          >
+            {anim ? "▾" : "▸"} Its scan against our cycle
+          </button>
+        )}
+      </div>
+      {anim && (
+        <div className="pb-anim">
+          <ScanAnimation plan={p} dwells={usable} bw={bandwidth} settings={settings} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The Modes by Emitter: a line each — its worst Mode's chance as a bar, its problems — folded by default; opened, its Modes as steps, worst first, a page at a time. */
+function PlannerBoard({ plans, usable, settings, bandwidth, cycle }: { plans: ModePlan[]; usable: PlannerDwell[]; settings: PlannerSettings; bandwidth: number; cycle: number }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [shownCount, setShownCount] = useState<Map<string, number>>(new Map());
+  const [openedIssues, setOpenedIssues] = useState<Set<string>>(new Set());
+  const [foldedIssues, setFoldedIssues] = useState<Set<string>>(new Set());
+  const groups = useMemo(() => {
+    const out = new Map<string, { id: string; name: string; plans: ModePlan[] }>();
+    for (const p of plans) {
+      const g = out.get(p.mode.emitterId) ?? { id: p.mode.emitterId, name: p.mode.emitterName, plans: [] };
+      g.plans.push(p);
+      out.set(p.mode.emitterId, g);
+    }
+    // Plans come problems first: each group's first is its worst; the groups in that order too.
+    return [...out.values()];
+  }, [plans]);
+  if (!groups.length) return <p className="hint-text">Nothing to show — no problems.</p>;
+  return (
+    <div className="pb" role="list" aria-label="Emitters">
+      {groups.map((g) => {
+        const worst = g.plans[0];
+        const isOpen = open.has(g.id);
+        const counts = new Map<Issue, number>();
+        for (const p of g.plans) counts.set(p.issue, (counts.get(p.issue) ?? 0) + 1);
+        return (
+          <section key={g.id} className={`pb-emitter${isOpen ? " open" : ""}`} role="listitem" aria-label={`Emitter ${g.name}`}>
+            <button
+              type="button"
+              className="pb-head"
+              aria-expanded={isOpen}
+              onClick={() =>
+                setOpen((o) => {
+                  const x = new Set(o);
+                  if (x.has(g.id)) x.delete(g.id);
+                  else x.add(g.id);
+                  return x;
+                })
+              }
+            >
+              <span className="pb-twist">{isOpen ? "▾" : "▸"}</span>
+              <span className="pb-name">
+                <strong>{g.name}</strong>
+                <span className="hint-text">
+                  {g.plans.length} Mode{g.plans.length === 1 ? "" : "s"}
+                </span>
+              </span>
+              <span className="pb-issues">
+                {(Object.keys(ISSUE) as Issue[])
+                  .filter((k) => counts.get(k) && k !== "ok")
+                  .map((k) => (
+                    <span key={k} className={`planner-issue ${ISSUE[k].tone}`}>
+                      {counts.get(k)} {ISSUE[k].label.toLowerCase()}
+                    </span>
+                  ))}
+                {!counts.has("not_covered") && [...counts.keys()].every((k) => k === "ok") && <span className="planner-issue good">all OK</span>}
+              </span>
+              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: ${pct(worst.pWithin)} within ${num(settings.horizonS)} s`}>
+                <span className={`pb-fill ${tone(worst.pWithin)}`} style={{ width: `${Math.max(1, worst.pWithin * 100)}%` }} />
+              </span>
+              <span className="pb-score">
+                <strong className={`pb-pct ${tone(worst.pWithin)}`}>{pct(worst.pWithin)}</strong>
+                <span className="hint-text"> · {Number.isFinite(worst.medianMs) ? `typically ${ms(worst.medianMs)}` : "typically never"}</span>
+              </span>
+            </button>
+            {isOpen && (
+              <div className="pb-modes">
+                {(Object.keys(ISSUE) as Issue[])
+                  .filter((k) => counts.get(k))
+                  .map((k, gi) => {
+                    const key = `${g.id}:${k}`;
+                    const items = g.plans.filter((p) => p.issue === k);
+                    // Many Modes: only the worst kind open to start with. A few: all of them.
+                    const folded = foldedIssues.has(key) || (gi > 0 && g.plans.length > PAGE && !openedIssues.has(key));
+                    const n = shownCount.get(key) ?? PAGE;
+                    return (
+                      <div key={k} className="pb-issue-group">
+                        <button
+                          type="button"
+                          className="pb-issue-head"
+                          aria-expanded={!folded}
+                          onClick={() => {
+                            if (folded) {
+                              setOpenedIssues((x) => new Set(x).add(key));
+                              setFoldedIssues((x) => {
+                                const y = new Set(x);
+                                y.delete(key);
+                                return y;
+                              });
+                            } else setFoldedIssues((x) => new Set(x).add(key));
+                          }}
+                        >
+                          <span className="pb-twist">{folded ? "▸" : "▾"}</span>
+                          <span className={`planner-issue ${ISSUE[k].tone}`}>{ISSUE[k].label}</span>
+                          <span>
+                            {items.length} Mode{items.length === 1 ? "" : "s"}
+                          </span>
+                          {k === "not_covered" && <span className="hint-text pb-issue-sum">no dwell reaches {mergedRanges(items.map((p) => p.mode.rf))}</span>}
+                        </button>
+                        {!folded && (
+                          <>
+                            {items.slice(0, n).map((p) => (
+                              <ModeSteps key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} />
+                            ))}
+                            {items.length > n && (
+                              <button type="button" className="button secondary small pb-more" onClick={() => setShownCount((m) => new Map(m).set(key, n + PAGE))}>
+                                Show {Math.min(PAGE, items.length - n)} more ({items.length - n} left, worst first)
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 /** The dwell planner: how likely each of the Platforms' Modes is to be
  * intercepted with the dwells as they stand (as they're typed), what each
  * needs, and changes to make — applied to the unsaved dwells, to check and save. */
@@ -214,8 +481,6 @@ export function DwellPlanner({
   const modes = usePlannerModes(platformIds);
   const [settings, setSettingsState] = useState(readSettings);
   const [message, setMessage] = useState<string | null>(null);
-  // The Modes whose timeline against the cycle is open.
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const [trying, setTrying] = useState(false);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const deferredDwells = useDeferredValue(dwells);
@@ -360,160 +625,7 @@ export function DwellPlanner({
             </p>
           )}
 
-          <div className="table-scroll">
-            <table className="data-table planner-table">
-              <thead>
-                <tr>
-                  <th>Emitter · Mode</th>
-                  <th className="num" title="Its EW Group's priority">
-                    Priority
-                  </th>
-                  <th className="num" title="How much of its RF (with its delta) the dwell bands reach">
-                    RF reached
-                  </th>
-                  <th className="num" title={`Time on frequency to see ${settings.pulses} pulses (a stagger: two frames at least)`}>
-                    Needs
-                  </th>
-                  <th title="The dwells whose band reaches it">Dwells</th>
-                  <th className="num" title="The longest wait between looks at it long enough to see it">
-                    Every
-                  </th>
-                  <th
-                    className="num"
-                    title={`Illumination time: how long its main beam is on the Platform each scan — its scan's where it works one out, else its Emitter's, else scan period × its beamwidth ÷ 360° (its scan's, its Emitter's, else the default ${num(settings.beamwidthDeg)}°); — : not scanning, illuminated all the time`}
-                  >
-                    Illumination time
-                  </th>
-                  <th className="num" title={`Share of starting moments it's intercepted within ${num(settings.horizonS)} s — and confirmed (its confirmation quantity of intercepts)`}>
-                    In {num(settings.horizonS)} s
-                  </th>
-                  <th className="num" title="Median time to the first intercept">
-                    Median
-                  </th>
-                  <th>What to do</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((p) => (
-                  <Fragment key={p.mode.key}>
-                  <tr className={`planner-row ${ISSUE[p.issue].tone}`}>
-                    <td>
-                      <button
-                        type="button"
-                        className="op-toggle"
-                        aria-expanded={open.has(p.mode.key)}
-                        aria-label={`${open.has(p.mode.key) ? "Hide" : "Show"} ${p.mode.modeName}'s timeline`}
-                        title="Its timeline against the dwell cycle"
-                        onClick={() =>
-                          setOpen((o) => {
-                            const n = new Set(o);
-                            if (n.has(p.mode.key)) n.delete(p.mode.key);
-                            else n.add(p.mode.key);
-                            return n;
-                          })
-                        }
-                      >
-                        {open.has(p.mode.key) ? "▾" : "▸"}
-                      </button>
-                      <Link to={`/emitters/${p.mode.emitterId}`}>{p.mode.emitterName}</Link>
-                      <span className="jitter-subline">
-                        {p.mode.modeName} · {mhz(p.mode.rf)}
-                      </span>
-                      {emissionNote(p.mode) && <span className="jitter-subline">{emissionNote(p.mode)}</span>}
-                    </td>
-                    <td className="num">{p.mode.priority ?? "—"}</td>
-                    <td className="num">{pct(p.coverage)}</td>
-                    <td className="num" title={p.recommendedMs != null ? `A dwell of ${ms(p.recommendedMs)} (whole collects) is enough` : undefined}>
-                      {ms(p.needMs)}
-                    </td>
-                    <td>{p.covering.length ? p.covering.map((i) => i + 1).join(", ") : "—"}</td>
-                    <td className="num">{ms(p.revisitMs)}</td>
-                    <td className="num">
-                      {p.illuminationMs == null ? "—" : ms(p.illuminationMs)}
-                      {p.illuminationFrom && (
-                        <span
-                          className="jitter-subline"
-                          title={
-                            p.illuminationFrom === "scan"
-                              ? `Worked out from its scan ${p.mode.scanName} (${patternName(p.mode.scanPattern ?? "")})${p.mode.scanFrom === "operational" ? `, its operational mode ${p.mode.scanFromOperational}'s` : ""}`
-                              : p.illuminationFrom === "emitter"
-                                ? `Its Emitter's illumination time${p.mode.scanName ? ` (its scan, ${p.mode.scanName}, can't work one out)` : " (it has no scan)"}`
-                                : `Scan period × ${num(beamOf(p.mode, settings))}° ÷ 360° — ${
-                                    p.mode.beamFrom === "scan"
-                                      ? `the beamwidth of its scan, ${p.mode.scanName}`
-                                      : p.mode.beamFrom === "emitter"
-                                        ? "its Emitter's beamwidth (the narrowest of its scans)"
-                                        : "the planner's default beamwidth: its Emitter has none — give one of its scans a beamwidth"
-                                  }`
-                          }
-                        >
-                          {p.illuminationFrom === "scan"
-                            ? p.mode.scanName
-                            : p.illuminationFrom === "emitter"
-                              ? "Emitter's"
-                              : `${num(beamOf(p.mode, settings))}° beam${p.mode.beamFrom ? "" : " (default)"}`}
-                        </span>
-                      )}
-                      {p.mode.scanS ? (
-                        <ScanNote mode={p.mode} />
-                      ) : (
-                        p.mode.scanName && (
-                          <span className="jitter-subline" title={`Its scan ${p.mode.scanName} (${patternName(p.mode.scanPattern ?? "")}) stays on the target`}>
-                            {p.mode.scanName}: all the time
-                          </span>
-                        )
-                      )}
-                      {p.scanOptions && p.scanOptions.length > 1 && (
-                        <span
-                          className="jitter-subline planner-worst-of"
-                          title={`It can be in ${p.scanOptions.length} scans (through its operational modes) — played in each, the worst counts:\n${p.scanOptions
-                            .map((o) => `${o.scanName ?? "EW Group's"}${o.scanFromOperational ? ` (${o.scanFromOperational})` : ""}: ${ISSUE[o.issue].label}, ${pct(o.pWithin)} in time`)
-                            .join("\n")}`}
-                        >
-                          worst of {p.scanOptions.length} scans: {p.scanOptions[0].scanName ?? "EW Group's"}
-                        </span>
-                      )}
-                    </td>
-                    <td className="num">
-                      <span className={`planner-p ${p.pWithin >= 0.9 ? "good" : p.pWithin >= 0.5 ? "warn" : "bad"}`}>{pct(p.pWithin)}</span>
-                      {(p.mode.confirmationQuantity ?? 1) > 1 && (
-                        <span className="jitter-subline" title={`Intercepted ${p.mode.confirmationQuantity} times (its confirmation quantity)`}>
-                          ×{p.mode.confirmationQuantity}: {pct(p.pConfirm)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="num">
-                      {ms(p.medianMs)}
-                      {p.slideMs != null && (
-                        <span
-                          className={p.sweepMs == null || p.sweepMs > settings.horizonS * 1000 ? "jitter-subline planner-scan-outside" : "jitter-subline"}
-                          title={
-                            p.slideMs === 0
-                              ? "Scan-on-scan: the cycle is in step with its scan — its looks come back to the same place every scan"
-                              : `Scan-on-scan: each scan, the receiver's looks land ${ms(p.slideMs)} further along it; every part of it has been looked at after ${ms(p.sweepMs)}`
-                          }
-                        >
-                          {p.slideMs === 0 ? "in step ⚠" : `slides ${ms(p.slideMs)}/scan`}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
-                      <span className="planner-advice">{advice(p, usable, settings, cycle, bandwidth)}</span>
-                    </td>
-                  </tr>
-                  {open.has(p.mode.key) && (
-                    <tr className="planner-timeline-row">
-                      <td colSpan={10}>
-                        <PlannerTimeline mode={p.mode} dwells={usable} bw={bandwidth} settings={settings} />
-                      </td>
-                    </tr>
-                  )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <PlannerBoard plans={shown} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} />
           <details className="planner-model">
             <summary>How it works it out</summary>
             <ul>
@@ -544,7 +656,7 @@ export function DwellPlanner({
                 <strong>Scan-on-scan</strong>: each scan, the receiver&apos;s looks land a little further along it — by the scan period&apos;s remainder
                 after whole cycles. &ldquo;slides 12 ms/scan&rdquo; under the median says how far; flagged when that&apos;s so little that trying every
                 part of the scan takes longer than {num(settings.horizonS)} s, or when it&apos;s nothing (in step). <strong>Break the synchronism</strong>{" "}
-                tries one to three collects more on each dwell and keeps the best. ▸ on a Mode draws its timeline against the cycle.
+                tries one to three collects more on each dwell and keeps the best. ▸ Its scan against our cycle, under a Mode, plays its scan against the dwell cycle, with all 72 starting moments.
               </li>
               <li>Confirmation is taken as its confirmation quantity of intercepts, one per look. Changes keep dwell times whole numbers of their collects.</li>
             </ul>

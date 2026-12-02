@@ -471,11 +471,15 @@ test("Dwell planner: finds the cycle in step with a scan, one click breaks it; d
 
   await page.goto(`/dwells/strategies/${st.id}`);
   const planner = page.getByRole("region", { name: "Planner" });
-  const row = planner.locator("tr", { hasText: name });
-  await expect(row).toContainText("Synchronism");
+  // A line for the Emitter, folded: its problem, its chance.
+  const row = planner.getByRole("listitem", { name: `Emitter ${name}` });
+  await expect(row).toContainText("1 synchronism");
+  // Opened: the four steps — step ③ says it's in step with the scan.
+  await row.getByRole("button", { name: new RegExp(name) }).click();
+  await expect(row.getByRole("group", { name: "Mode Search 1" })).toContainText("in step");
   await planner.getByRole("button", { name: "Break the synchronism" }).click();
   await expect(planner.locator(".planner-message")).toContainText("check the dwells above, then save");
-  await expect(row).not.toContainText("Synchronism");
+  await expect(row).not.toContainText("synchronism");
   // The change is one to three whole collects more on one dwell (whichever slides best against the scan) — unsaved, in the table.
   const times = [await page.getByLabel("Dwell 1 dwell time (ms)").inputValue(), await page.getByLabel("Dwell 2 dwell time (ms)").inputValue()];
   const total = times.map(Number).reduce((a, b) => a + b);
@@ -521,9 +525,11 @@ test("MDF test with a Dwell Strategy: logged with it, listed on the Strategy; th
 
   // The planner: its scan's 1–2 s, and the Emitter's illumination time.
   await page.goto(`/dwells/strategies/${st.id}`);
-  const row = page.getByRole("region", { name: "Planner" }).locator("tr", { hasText: `E2E MFR ${n}` });
+  const em = page.getByRole("region", { name: "Planner" }).getByRole("listitem", { name: `Emitter E2E MFR ${n}` });
+  await em.getByRole("button", { name: new RegExp(`E2E MFR ${n}`) }).click();
+  const row = em.getByRole("group", { name: "Mode Horizon" });
   await expect(row).toContainText("Horizon box 1–2 s");
-  await expect(row).toContainText("Emitter's");
+  await expect(row).toContainText("its Emitter's");
 
   // The MDF test, logged with the Strategy.
   await page.goto(`/mdfs/${mdf.id}?tab=tests`);
@@ -605,8 +611,11 @@ test("Scans: one added with its pattern, worked out and drawn; an operational mo
     save_version: true,
   });
   await page.goto(`/dwells/strategies/${st.id}`);
-  const row = page.getByRole("region", { name: "Planner" }).locator("tr", { hasText: name });
-  await expect(row).toContainText("50 ms");
+  const em = page.getByRole("region", { name: "Planner" }).getByRole("listitem", { name: `Emitter ${name}` });
+  await em.getByRole("button", { name: new RegExp(name) }).click();
+  // Step ③: its beam on us 50 ms each scan, from its scan.
+  const row = em.getByRole("group", { name: "Mode Search 1" });
+  await expect(row).toContainText("its beam is on us 50 ms");
   await expect(row).toContainText("Surveillance");
   await removeEmitter(page, e.id);
 });
@@ -1059,11 +1068,19 @@ test("Pulse groups and timelines: a Mode in groups drawn, an operational mode's 
   const st = await api<{ id: string }>(page, "POST", "/dwell-strategies", { name: `E2E Burst ${n}`, platform_ids: [p.id] });
   await api(page, "PATCH", `/dwell-strategies/${st.id}`, { bandwidth_mhz: 200, dwells: [{ freq_mhz: 3000, dwell_time_ms: 100, collect_time_ms: 50 }], save_version: true });
   await page.goto(`/dwells/strategies/${st.id}`);
-  const row = page.getByRole("region", { name: "Planner" }).locator("tr", { hasText: "PRF A" });
+  const planner = page.getByRole("region", { name: "Planner" });
+  await planner.locator(".pb-head").first().click();
+  const row = planner.getByRole("group", { name: "Mode PRF A" });
   await expect(row).toContainText("in TRACK's timeline");
-  await row.getByRole("button", { name: "Show PRF A's timeline" }).click();
+  // Its scan against our cycle, played: both dials, the timeline, the 72 starting moments.
+  await row.getByRole("button", { name: "Show PRF A's scan against our cycle" }).click();
   await expect(page.getByRole("img", { name: "PRF A against the dwell cycle over time" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Planner" }).locator("tr", { hasText: "PRF B" })).toContainText("in pulse groups");
+  await expect(row.getByRole("img", { name: /Our dwell cycle going round/ })).toBeVisible();
+  await expect(row.getByRole("img", { name: "When each starting moment is first intercepted" })).toBeVisible();
+  await row.getByRole("button", { name: /Pause|Play/ }).click();
+  await row.getByRole("slider", { name: "Play position" }).fill("0");
+  await expect(row.locator(".scan-live")).toContainText("Intercepts");
+  await expect(planner.getByRole("group", { name: "Mode PRF B" })).toContainText("in pulse groups");
   await removeEmitter(page, e.id);
 });
 
