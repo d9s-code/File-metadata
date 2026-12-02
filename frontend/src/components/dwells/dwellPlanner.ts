@@ -101,6 +101,19 @@ export interface PlannerSettings {
 
 export const DEFAULT_SETTINGS: PlannerSettings = { pulses: 8, within: "dwell", beamwidthDeg: 3, horizonS: 10 };
 
+/** Where the planner keeps its settings, per browser. */
+export const PLANNER_SETTINGS_KEY = "dwell-planner-settings";
+
+/** The planner's settings as last set in this browser (else the defaults). */
+export function readPlannerSettings(): PlannerSettings {
+  try {
+    const raw = localStorage.getItem(PLANNER_SETTINGS_KEY);
+    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<PlannerSettings>) } : DEFAULT_SETTINGS;
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
 export type Issue = "not_covered" | "partly_covered" | "too_short" | "illumination_too_short" | "synchronism" | "slow" | "ok";
 
 export interface ModePlan {
@@ -887,3 +900,4 @@ export function breakSynchronism(
   });
   return best;
 }
+

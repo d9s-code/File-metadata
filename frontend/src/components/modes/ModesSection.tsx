@@ -24,6 +24,12 @@ import { LoadingState } from "../common/LoadingState";
 import { useEmitter } from "../../state/hooks/useEmitters";
 import { useEmitterCheckoutState } from "../../state/hooks/useEmitterCheckout";
 import { useSessionState } from "../common/useSessionState";
+import { useOperationalModes } from "../../state/hooks/useOperationalModes";
+import { ModesOverview } from "./ModesOverview";
+import { NO_OPERATIONAL_MODE, bandsOf, modesOverview } from "./modesOverview";
+
+/** From this many Modes on, the overview (counts by EW Group, operational mode, band, PRI type) shows above them. */
+const OVERVIEW_FROM = 10;
 
 const VIEW_STORAGE_KEY = "modesView";
 const COLLAPSE_BATCHES_STORAGE_KEY = "modesCollapseBatches";
@@ -69,6 +75,9 @@ export function ModesSection({
   const [ewGroupFilter, setEwGroupFilter] = useSessionState(`modes.${emitterId}.ewGroupFilter`, "");
   const [sourceFilter, setSourceFilter] = useSessionState(`modes.${emitterId}.sourceFilter`, "");
   const [batchFilter, setBatchFilter] = useSessionState(`modes.${emitterId}.batchFilter`, "");
+  const [opFilter, setOpFilter] = useSessionState(`modes.${emitterId}.opFilter`, "");
+  const [bandFilter, setBandFilter] = useSessionState(`modes.${emitterId}.bandFilter`, "");
+  const { data: ops } = useOperationalModes(emitterId);
   const [search, setSearch] = useSessionState(`modes.${emitterId}.search`, linkedModeName ?? "");
   // A later link to another Mode while this page is already open.
   useEffect(() => {
@@ -131,6 +140,12 @@ export function ModesSection({
     if (ewGroupFilter && m.ew_group_id !== ewGroupFilter) return false;
     if (sourceFilter && !modeSourceIds(m).includes(sourceFilter)) return false;
     if (batchFilter && m.generation_batch_id !== batchFilter) return false;
+    if (opFilter) {
+      const ids = m.operational_mode_ids?.length ? m.operational_mode_ids : m.operational_mode_id ? [m.operational_mode_id] : [];
+      const known = ids.filter((id) => (ops ?? []).some((o) => o.id === id));
+      if (opFilter === NO_OPERATIONAL_MODE ? known.length > 0 : !ids.includes(opFilter)) return false;
+    }
+    if (bandFilter && !bandsOf(m).includes(bandFilter)) return false;
     if (priTypeFilter && m.pri_type !== priTypeFilter) return false;
     if (rfRangeMatchingOnly && !m.line?.rf_range_matching) return false;
     if (pwRangeMatchingOnly && !m.line?.pw_range_matching) return false;
@@ -262,6 +277,18 @@ export function ModesSection({
         setBatchDeleteError(err instanceof ApiRequestError ? err.message : "Failed to delete batch");
       }
     }
+  }
+
+  const overview = useMemo(() => modesOverview(modes ?? [], ewGroups, ops ?? []), [modes, ewGroups, ops]);
+  const anyFilter = !!(search.trim() || ewGroupFilter || sourceFilter || batchFilter || opFilter || bandFilter || activeMoreFiltersCount);
+  function clearAllFilters() {
+    setSearch("");
+    setEwGroupFilter("");
+    setSourceFilter("");
+    setBatchFilter("");
+    setOpFilter("");
+    setBandFilter("");
+    resetMoreFilters();
   }
 
   const hasSetup = ewGroups.length > 0 && sources.length > 0;
@@ -400,6 +427,24 @@ export function ModesSection({
         </div>
       </div>
 
+      {(modes?.length ?? 0) >= OVERVIEW_FROM && (
+        <ModesOverview
+          rows={[
+            { label: "EW Group", counts: overview.groups, active: ewGroupFilter, onPick: setEwGroupFilter },
+            { label: "Operational mode", counts: overview.operational, active: opFilter, onPick: setOpFilter },
+            { label: "RF band", counts: overview.bands, active: bandFilter, onPick: setBandFilter },
+            { label: "PRI type", counts: overview.priTypes, active: priTypeFilter, onPick: (k) => setPriTypeFilter(k as PriType | "") },
+          ]}
+        />
+      )}
+      {anyFilter && modes && sorted.length < modes.length && (
+        <p className="hint-text modes-filtered-note">
+          Showing {sorted.length} of {modes.length} Modes.{" "}
+          <button type="button" className="link-button" onClick={clearAllFilters}>
+            Show all
+          </button>
+        </p>
+      )}
       <RequireRole minimum="editor">
         {selected.size > 0 && (
           <div className="card emitter-bulk-bar modes-selection-bar" role="region" aria-label="Selected Modes">

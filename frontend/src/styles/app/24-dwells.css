@@ -360,3 +360,21 @@ label.dwell-bandwidth { display: inline-flex; flex-direction: row; align-items: 
 .scan-ticks-caption { display: block; max-width: 15rem; font-size: 0.75rem; line-height: 1.35; margin-top: 0.2rem; }
 .scan-tick:hover line + line { stroke-width: 4; }
 @media (max-width: 1100px) { .poi-explain { grid-template-columns: 1fr; } }
+
+/* The planner's result in a line, beside the dwells as they're typed. */
+.dwell-poi-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--hover-bg);
+}
+.dwell-poi-label { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.dwell-poi-summary strong.good { color: var(--badge-green-fg); }
+.dwell-poi-summary strong.warn { color: var(--badge-amber-fg); }
+.dwell-poi-summary strong.bad { color: var(--badge-red-fg); }
+.planner-assumptions { margin: 0; }

@@ -122,9 +122,13 @@ export function EmitterSummaryStrip({
       <Range label="PW" min={s.pw_min_us} max={s.pw_max_us} engMin={s.engineered_pw_min_us} engMax={s.engineered_pw_max_us} unit="µs" />
       {s.scan_min != null && (
         <SummaryItem label="Scan">
-          <strong>
-            {s.scan_min}–{s.scan_max}
-          </strong>
+          <strong>{s.scan_min === s.scan_max ? s.scan_min : `${s.scan_min}–${s.scan_max}`}</strong>{" "}
+          <span className="hint-text">s</span>
+        </SummaryItem>
+      )}
+      {emitter.illumination_time_ms != null && (
+        <SummaryItem label="Illumination" title="How long its beam lights up a Platform each scan, for the dwell planner">
+          <strong>{emitter.illumination_time_ms}</strong> <span className="hint-text">ms</span>
         </SummaryItem>
       )}
       <SummaryItem label="Analyst notes" className="summary-notes">

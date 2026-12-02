@@ -349,3 +349,40 @@
   padding-left: 1rem;
 }
 .mdf-summary-contents tr.first-of-platform td { border-top: 1px solid var(--border-subtle); }
+
+/* What the dwell planner uses (Operational modes tab): the Emitter's own
+   values, then each Mode's, with where each comes from. */
+.planner-inputs-emitter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  margin: 0.5rem 0 0.75rem;
+}
+.planner-inputs-emitter dt {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.planner-inputs-emitter dd {
+  margin: 0.15rem 0 0;
+}
+.planner-inputs-table td {
+  vertical-align: top;
+}
+.planner-input-value {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.planner-inputs-card .inline-check {
+  margin-bottom: 0.5rem;
+}
+.planner-inputs-gaps {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}

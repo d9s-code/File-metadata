@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { platformCoverageApi, type CoverageMode, type EmitterCoverage } from "../../api/platforms";
@@ -7,8 +7,9 @@ import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
 import { ScanAnimation } from "./ScanAnimation";
 import {
-  DEFAULT_SETTINGS,
+  PLANNER_SETTINGS_KEY,
   addForUncovered,
+  readPlannerSettings,
   beamOf,
   breakSynchronism,
   isWholeCollects,
@@ -25,16 +26,8 @@ import {
   type PlannerSettings,
 } from "./dwellPlanner";
 
-const SETTINGS_KEY = "dwell-planner-settings";
-
-function readSettings(): PlannerSettings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<PlannerSettings>) } : DEFAULT_SETTINGS;
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
+const SETTINGS_KEY = PLANNER_SETTINGS_KEY;
+const readSettings = readPlannerSettings;
 
 /** One of a pinned Emitter's Modes as the planner plays it, in one of the scans it can be in. */
 function plannerMode(
@@ -640,6 +633,7 @@ function PlannerBoard({
         const isOpen = open.has(g.id);
         const counts = new Map<Issue, number>();
         for (const p of g.plans) counts.set(p.issue, (counts.get(p.issue) ?? 0) + 1);
+        const estimates = g.plans.filter((p) => p.assumed.length > 0);
         return (
           <section key={g.id} className={`pb-emitter${isOpen ? " open" : ""}`} role="listitem" aria-label={`Emitter ${g.name}`}>
             <button
@@ -671,6 +665,14 @@ function PlannerBoard({
                     </span>
                   ))}
                 {!counts.has("not_covered") && [...counts.keys()].every((k) => k === "ok") && <span className="planner-issue good">all OK</span>}
+                {estimates.length > 0 && (
+                  <span
+                    className="planner-issue warn"
+                    title="Its Emitter doesn't give everything the planner needs, so it filled some in: these POIs are estimates. See what's missing on the Emitter's Operational modes tab."
+                  >
+                    ⚠ {estimates.length} estimate{estimates.length === 1 ? "" : "s"}
+                  </span>
+                )}
               </span>
               <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: POI ${pct(worst.pConfirm)} within ${durText(settings.horizonS)} (a track: its confirmation quantity of intercepts)`}>
                 <span className={`pb-fill ${tone(worst.pConfirm)}`} style={{ width: `${Math.max(1, worst.pConfirm * 100)}%` }} />
@@ -738,6 +740,17 @@ function PlannerBoard({
   );
 }
 
+/** The planner's result in a line, for the top of the page. */
+export interface PlannerSummary {
+  modes: number;
+  /** Modes with a POI under 50%. */
+  below: number;
+  worst: number;
+  horizonS: number;
+  /** Modes whose POI is an estimate: the planner filled in data their Emitter lacks. */
+  estimates: number;
+}
+
 /** The dwell planner: how likely each of the Platforms' Modes is to be
  * intercepted with the dwells as they stand (as they're typed), what each
  * needs, and changes to make — applied to the unsaved dwells, to check and save. */
@@ -748,6 +761,7 @@ export function DwellPlanner({
   title,
   canEdit,
   onApply,
+  onSummary,
 }: {
   dwells: PlannerDwell[];
   bandwidth: number;
@@ -755,6 +769,8 @@ export function DwellPlanner({
   title: string;
   canEdit: boolean;
   onApply: (dwells: PlannerDwell[], what: string) => void;
+  /** The result in a line, each time it's worked out (null: nothing to plan). */
+  onSummary?: (summary: PlannerSummary | null) => void;
 }) {
   const modes = usePlannerModes(platformIds);
   const [settings, setSettingsState] = useState(readSettings);
@@ -768,6 +784,18 @@ export function DwellPlanner({
     () => (modes ? plan(modes, usable, bandwidth, deferredSettings) : undefined),
     [modes, usable, bandwidth, deferredSettings],
   );
+
+  useEffect(() => {
+    if (!onSummary) return;
+    if (!plans || plans.length === 0) return onSummary(null);
+    onSummary({
+      modes: plans.length,
+      below: plans.filter((p) => p.pConfirm < 0.5).length,
+      worst: Math.min(...plans.map((p) => p.pConfirm)),
+      horizonS: deferredSettings.horizonS,
+      estimates: plans.filter((p) => p.assumed.length > 0).length,
+    });
+  }, [plans, deferredSettings, onSummary]);
 
   function setSettings(patch: Partial<PlannerSettings>) {
     const next = { ...settings, ...patch };
@@ -825,7 +853,7 @@ export function DwellPlanner({
   }
 
   return (
-    <section className="card dwell-planner" aria-label="Planner">
+    <section className="card dwell-planner" aria-label="Planner" id="dwell-planner">
       <div className="planner-head">
         <div>
           <h2 className="as-h4">Planner</h2>
@@ -883,6 +911,11 @@ export function DwellPlanner({
               Only problems
             </label>
           </div>
+          <p className="hint-text planner-assumptions">
+            Counted as: an intercept is {settings.pulses} pulses inside one {settings.within} while its beam is on us; a track takes
+            each Mode&apos;s confirmation quantity of intercepts (its <em>Track needs</em> on the Emitter); POI is the chance of a track within{" "}
+            {durText(settings.horizonS)}. Change these above.
+          </p>
 
           {canEdit && (notWhole > 0 || toLengthen > 0 || toAdd > 0 || counts.get("synchronism")) && (
             <div className="planner-actions">

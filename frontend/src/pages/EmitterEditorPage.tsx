@@ -2,6 +2,8 @@ import { Activity, Fragment, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/common/Icon";
 import { BackLink } from "../components/common/BackLink";
 import { useParams, useSearchParams } from "react-router-dom";
+import { PlannerInputsCard } from "../components/emitters/PlannerInputsCard";
+import type { InputFix } from "../components/emitters/plannerInputs";
 import { useEmitter, useUpdateEmitter } from "../state/hooks/useEmitters";
 import { useEmitterCheckoutState } from "../state/hooks/useEmitterCheckout";
 import { useHasRole } from "../auth/RequireAuth";
@@ -50,7 +52,7 @@ function linkedTab(params: URLSearchParams): Tab | null {
 
 export function EmitterEditorPage() {
   const { emitterId } = useParams<{ emitterId: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(linkedTab(searchParams) ?? "modes");
   const highlightTestRecordId = searchParams.get("testRecord") ?? undefined;
 
@@ -121,6 +123,23 @@ export function EmitterEditorPage() {
     setIsEditing(true);
   };
 
+  /** From "What the dwell planner uses": go to where a value is set. */
+  const handlePlannerFix = (fix: InputFix, modeName?: string) => {
+    if (fix === "details") return handleStartEdit();
+    if (fix === "groups") return setTab("setup");
+    if (fix === "mode") {
+      setSearchParams((p) => {
+        const next = new URLSearchParams(p);
+        next.set("tab", "modes");
+        if (modeName) next.set("mode", modeName);
+        return next;
+      });
+      return;
+    }
+    const target = document.querySelector(fix === "scans" ? ".scans-card" : ".op-panel");
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const handleCancelEdit = () => {
     setIsEditing(false);
   };
@@ -160,6 +179,11 @@ export function EmitterEditorPage() {
         editing={isMine}
         actions={
           <>
+            {canEdit && (
+              <button type="button" className="button secondary" onClick={handleStartEdit}>
+                Edit details
+              </button>
+            )}
             <EditModeControls
               emitter={emitter}
               onDiscarded={() => setContentVersion((v) => v + 1)}
@@ -383,6 +407,7 @@ export function EmitterEditorPage() {
 
       <Activity mode={tab === "operational" ? "visible" : "hidden"}>
       <div>
+        <PlannerInputsCard emitterId={emitter.id} canEdit={canEdit} onFix={handlePlannerFix} />
         <ScansCard emitterId={emitter.id} />
         <OperationalModesPanel emitterId={emitter.id} />
       </div>

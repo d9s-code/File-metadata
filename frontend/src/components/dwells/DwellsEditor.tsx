@@ -6,7 +6,7 @@ import { MenuButton } from "../common/MenuButton";
 import { Modal } from "../common/Modal";
 import { DwellChart, num } from "./DwellChart";
 import { overlayTitle, usePlatformsEmitterOverlay } from "./platformOverlay";
-import { DwellPlanner } from "./DwellPlanner";
+import { DwellPlanner, durText, type PlannerSummary } from "./DwellPlanner";
 import { isWholeCollects, wholeCollects } from "./dwellPlanner";
 
 const DEFAULT_MS = 50;
@@ -119,6 +119,8 @@ export function DwellsEditor({
   const [rows, setRows] = useState<Row[]>(() => restored?.rows ?? strategy.dwells.map(toRow));
   const [notice, setNotice] = useState<DwellDraft | null>(restored);
   const [summary, setSummary] = useState("");
+  // The planner's result in a line, shown beside the dwells as they're typed.
+  const [planSummary, setPlanSummary] = useState<PlannerSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
@@ -317,6 +319,23 @@ export function DwellsEditor({
           </div>
         )}
 
+        {!strategy.is_default && planSummary && (
+          <div className="dwell-poi-summary" role="status">
+            <span className="dwell-poi-label">Planner</span>
+            <span>
+              Worst POI{" "}
+              <strong className={planSummary.worst >= 0.9 ? "good" : planSummary.worst >= 0.5 ? "warn" : "bad"}>
+                {Math.round(planSummary.worst * 100)}%
+              </strong>{" "}
+              · {planSummary.below} of {planSummary.modes} Mode{planSummary.modes === 1 ? "" : "s"} under 50% within {durText(planSummary.horizonS)}
+              {planSummary.estimates > 0 && <span className="hint-text"> · ⚠ {planSummary.estimates} estimate{planSummary.estimates === 1 ? "" : "s"}</span>}
+            </span>
+            <a href="#dwell-planner" className="link-button">
+              See why ↓
+            </a>
+          </div>
+        )}
+
         {canEdit && dirty && (
           <div className="dwell-save-bar" role="status">
             <span className="dwell-save-state">
@@ -402,6 +421,7 @@ export function DwellsEditor({
         title={overlayTitle(strategy.platform_names)}
         canEdit={canEdit}
         onApply={(next) => setRows(next.map(toRow))}
+        onSummary={setPlanSummary}
       />
     )}
     </>
