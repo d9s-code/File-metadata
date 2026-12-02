@@ -378,3 +378,25 @@ label.dwell-bandwidth { display: inline-flex; flex-direction: row; align-items: 
 .dwell-poi-summary strong.warn { color: var(--badge-amber-fg); }
 .dwell-poi-summary strong.bad { color: var(--badge-red-fg); }
 .planner-assumptions { margin: 0; }
+
+/* Finding your way with many Modes: a search, open/close all, problems as filters, a line per Mode. */
+.planner-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.planner-nav input[type="search"] { width: min(20rem, 100%); }
+button.planner-filter { border: 1px solid transparent; cursor: pointer; font-family: inherit; line-height: inherit; box-shadow: none; }
+button.planner-filter:hover { border-color: currentColor; }
+button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+.pb-mode-table { width: 100%; table-layout: fixed; }
+.pb-mode-table .pb-col-mode { width: 10rem; }
+.pb-mode-table .pb-col-rf { width: 11rem; }
+.pb-mode-table .pb-col-poi { width: 4.5rem; }
+.pb-mode-table .pb-col-typ { width: 6rem; }
+.pb-mode-table .pb-col-est { width: 7.5rem; }
+.pb-row-toggle { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pb-mode-table td { vertical-align: middle; }
+.pb-row-toggle { white-space: nowrap; text-align: left; }
+.pb-row-rf { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+.pb-row-todo { font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-row.open > td { background: var(--hover-bg); }
+.pb-row-detail > td { padding: 0.25rem 0 0.75rem !important; white-space: normal; }
+.pb-row-detail .pb-mode { min-width: 0; }
+.pb-mode-table-wrap { overflow-x: auto; }

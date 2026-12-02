@@ -595,7 +595,67 @@ function ModeSteps({
   );
 }
 
-/** The Modes by Emitter: a line each — its worst Mode's chance as a bar, its problems — folded by default; opened, its Modes as steps, worst first, a page at a time. */
+/** One Mode in a line — its POI, how soon, its problem and what to do — opening to its four steps. */
+function ModeRow({
+  p,
+  usable,
+  settings,
+  bandwidth,
+  cycle,
+  onTry,
+}: {
+  p: ModePlan;
+  usable: PlannerDwell[];
+  settings: PlannerSettings;
+  bandwidth: number;
+  cycle: number;
+  onTry?: (dwells: PlannerDwell[], what: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const todo = advice(p, usable, settings, cycle, bandwidth);
+  const assumed = p.assumed.length ? assumedText(p, settings) : [];
+  return (
+    <>
+      <tr className={open ? "pb-row open" : "pb-row"}>
+        <td>
+          <button
+            type="button"
+            className="link-button pb-row-toggle"
+            aria-expanded={open}
+            aria-label={`${open ? "Hide" : "Show"} ${p.mode.modeName}'s steps`}
+            onClick={() => setOpen((x) => !x)}
+          >
+            <span className="pb-twist">{open ? "▾" : "▸"}</span> <strong>{p.mode.modeName}</strong>
+          </button>
+        </td>
+        <td className="mono pb-row-rf">{mhz(p.mode.rf)}</td>
+        <td className="num">
+          <strong className={`pb-pct ${p.coverage === 0 ? "bad" : tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+        </td>
+        <td className="num hint-text">{Number.isFinite(p.medianTrackMs) ? ms(p.medianTrackMs) : "never"}</td>
+        <td className="pb-row-todo" title={todo || undefined}>
+          {todo || <span className="hint-text">—</span>}
+        </td>
+        <td>
+          {assumed.length > 0 && (
+            <span className="planner-issue warn" title={`Estimate: ${assumed.join("; ")}`}>
+              ⚠ estimate
+            </span>
+          )}
+        </td>
+      </tr>
+      {open && (
+        <tr className="pb-row-detail">
+          <td colSpan={6}>
+            <ModeSteps p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/** The Modes by Emitter: a line each — its worst Mode's chance as a bar, its problems — folded by default; opened, its Modes a line each by problem, worst first, a page at a time; a line opens to its four steps. */
 function PlannerBoard({
   plans,
   usable,
@@ -603,6 +663,9 @@ function PlannerBoard({
   bandwidth,
   cycle,
   onTry,
+  open,
+  setOpen,
+  allOpen,
 }: {
   plans: ModePlan[];
   usable: PlannerDwell[];
@@ -610,8 +673,12 @@ function PlannerBoard({
   bandwidth: number;
   cycle: number;
   onTry?: (dwells: PlannerDwell[], what: string) => void;
+  /** The Emitters opened. */
+  open: Set<string>;
+  setOpen: (f: (o: Set<string>) => Set<string>) => void;
+  /** Every Emitter open (a search). */
+  allOpen: boolean;
 }) {
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const [shownCount, setShownCount] = useState<Map<string, number>>(new Map());
   const [openedIssues, setOpenedIssues] = useState<Set<string>>(new Set());
   const [foldedIssues, setFoldedIssues] = useState<Set<string>>(new Set());
@@ -625,12 +692,12 @@ function PlannerBoard({
     // Plans come problems first: each group's first is its worst; the groups in that order too.
     return [...out.values()];
   }, [plans]);
-  if (!groups.length) return <p className="hint-text">Nothing to show — no problems.</p>;
+  if (!groups.length) return <p className="hint-text">No Modes match.</p>;
   return (
     <div className="pb" role="list" aria-label="Emitters">
       {groups.map((g) => {
         const worst = g.plans[0];
-        const isOpen = open.has(g.id);
+        const isOpen = allOpen || open.has(g.id);
         const counts = new Map<Issue, number>();
         for (const p of g.plans) counts.set(p.issue, (counts.get(p.issue) ?? 0) + 1);
         const estimates = g.plans.filter((p) => p.assumed.length > 0);
@@ -689,8 +756,8 @@ function PlannerBoard({
                   .map((k, gi) => {
                     const key = `${g.id}:${k}`;
                     const items = g.plans.filter((p) => p.issue === k);
-                    // Many Modes: only the worst kind open to start with. A few: all of them.
-                    const folded = foldedIssues.has(key) || (gi > 0 && g.plans.length > PAGE && !openedIssues.has(key));
+                    // Very many Modes: only the worst kind open to start with. Otherwise all of them.
+                    const folded = foldedIssues.has(key) || (gi > 0 && g.plans.length > 4 * PAGE && !openedIssues.has(key));
                     const n = shownCount.get(key) ?? PAGE;
                     return (
                       <div key={k} className="pb-issue-group">
@@ -718,9 +785,37 @@ function PlannerBoard({
                         </button>
                         {!folded && (
                           <>
-                            {items.slice(0, n).map((p) => (
-                              <ModeSteps key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
-                            ))}
+                            <div className="pb-mode-table-wrap">
+                              <table className="data-table pb-mode-table">
+                                <colgroup>
+                                  <col className="pb-col-mode" />
+                                  <col className="pb-col-rf" />
+                                  <col className="pb-col-poi" />
+                                  <col className="pb-col-typ" />
+                                  <col />
+                                  <col className="pb-col-est" />
+                                </colgroup>
+                                <thead>
+                                  <tr>
+                                    <th>Mode</th>
+                                    <th>RF</th>
+                                    <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}`}>
+                                      POI
+                                    </th>
+                                    <th className="num" title="Half the starting moments get a track by then">
+                                      Typically
+                                    </th>
+                                    <th>What to do</th>
+                                    <th aria-label="Estimate" />
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {items.slice(0, n).map((p) => (
+                                    <ModeRow key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
                             {items.length > n && (
                               <button type="button" className="button secondary small pb-more" onClick={() => setShownCount((m) => new Map(m).set(key, n + PAGE))}>
                                 Show {Math.min(PAGE, items.length - n)} more ({items.length - n} left, worst first)
@@ -777,6 +872,10 @@ export function DwellPlanner({
   const [message, setMessage] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
   const [onlyProblems, setOnlyProblems] = useState(false);
+  const [query, setQuery] = useState("");
+  const [issueFilter, setIssueFilter] = useState<Issue | null>(null);
+  const [onlyEstimates, setOnlyEstimates] = useState(false);
+  const [openEmitters, setOpenEmitters] = useState<Set<string>>(new Set());
   const deferredDwells = useDeferredValue(dwells);
   const deferredSettings = useDeferredValue(settings);
   const usable = useMemo(() => deferredDwells.filter((d) => d.freq_mhz > 0 && d.dwell_time_ms > 0), [deferredDwells]);
@@ -832,7 +931,17 @@ export function DwellPlanner({
   const toLengthen = lengthened.filter((d, i) => d !== usable[i]).length;
   const withAdded = plans ? addForUncovered(usable, plans, bandwidth, settings) : usable;
   const toAdd = withAdded.length - usable.length;
-  const shown = (plans ?? []).filter((p) => !onlyProblems || p.issue !== "ok");
+  const q = query.trim().toLowerCase();
+  const shown = (plans ?? []).filter(
+    (p) =>
+      (!onlyProblems || p.issue !== "ok") &&
+      (!issueFilter || p.issue === issueFilter) &&
+      (!onlyEstimates || p.assumed.length > 0) &&
+      (!q || p.mode.modeName.toLowerCase().includes(q) || p.mode.emitterName.toLowerCase().includes(q)),
+  );
+  const emitterIds = [...new Set(shown.map((p) => p.mode.emitterId))];
+  const estimateCount = (plans ?? []).filter((p) => p.assumed.length > 0).length;
+  const filtering = !!(q || issueFilter || onlyEstimates || onlyProblems);
 
   function apply(next: PlannerDwell[], what: string) {
     onApply(next, what);
@@ -903,10 +1012,28 @@ export function DwellPlanner({
             {(Object.keys(ISSUE) as Issue[])
               .filter((k) => counts.get(k))
               .map((k) => (
-                <span key={k} className={`planner-issue ${ISSUE[k].tone}`}>
+                <button
+                  key={k}
+                  type="button"
+                  className={`planner-issue ${ISSUE[k].tone} planner-filter${issueFilter === k ? " active" : ""}`}
+                  aria-pressed={issueFilter === k}
+                  title={issueFilter === k ? "Show every problem again" : `Show only these ${counts.get(k)}`}
+                  onClick={() => setIssueFilter(issueFilter === k ? null : k)}
+                >
                   {counts.get(k)} {ISSUE[k].label.toLowerCase()}
-                </span>
+                </button>
               ))}
+            {estimateCount > 0 && (
+              <button
+                type="button"
+                className={`planner-issue warn planner-filter${onlyEstimates ? " active" : ""}`}
+                aria-pressed={onlyEstimates}
+                title={onlyEstimates ? "Show them all again" : "Show only the Modes whose POI is an estimate (data missing on their Emitter)"}
+                onClick={() => setOnlyEstimates(!onlyEstimates)}
+              >
+                ⚠ {estimateCount} estimate{estimateCount === 1 ? "" : "s"}
+              </button>
+            )}
             <label className="inline-check">
               <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
               Only problems
@@ -948,7 +1075,49 @@ export function DwellPlanner({
             </p>
           )}
 
-          <PlannerBoard plans={shown} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={canEdit ? apply : undefined} />
+<div className="planner-nav">
+            <input
+              type="search"
+              placeholder="Find an Emitter or Mode…"
+              aria-label="Find an Emitter or Mode"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button type="button" className="button secondary small" disabled={!!q || !!issueFilter} onClick={() => setOpenEmitters(new Set(emitterIds))}>
+              Open all
+            </button>
+            <button type="button" className="button secondary small" disabled={!!q || !!issueFilter} onClick={() => setOpenEmitters(new Set())}>
+              Close all
+            </button>
+            {filtering && (
+              <span className="hint-text">
+                {shown.length} of {plans.length} Modes in {emitterIds.length} Emitter{emitterIds.length === 1 ? "" : "s"}{" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    setQuery("");
+                    setIssueFilter(null);
+                    setOnlyEstimates(false);
+                    setOnlyProblems(false);
+                  }}
+                >
+                  Show all
+                </button>
+              </span>
+            )}
+          </div>
+          <PlannerBoard
+            plans={shown}
+            usable={usable}
+            settings={settings}
+            bandwidth={bandwidth}
+            cycle={cycle}
+            onTry={canEdit ? apply : undefined}
+            open={openEmitters}
+            setOpen={setOpenEmitters}
+            allOpen={!!q || !!issueFilter}
+          />
           <details className="planner-model">
             <summary>How it works it out</summary>
             <ul>
