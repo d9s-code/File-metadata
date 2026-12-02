@@ -97,9 +97,11 @@ export interface PlannerSettings {
   beamwidthDeg: number;
   /** The time allowed to intercept, s. */
   horizonS: number;
+  /** How much a radar's scan period wanders from one revisit to the next, ± % (a real antenna is never exact). */
+  scanWobblePct: number;
 }
 
-export const DEFAULT_SETTINGS: PlannerSettings = { pulses: 8, within: "dwell", beamwidthDeg: 3, horizonS: 10 };
+export const DEFAULT_SETTINGS: PlannerSettings = { pulses: 8, within: "dwell", beamwidthDeg: 3, horizonS: 10, scanWobblePct: 1 };
 
 export type Issue = "not_covered" | "partly_covered" | "too_short" | "illumination_too_short" | "synchronism" | "slow" | "ok";
 
@@ -305,6 +307,8 @@ interface Lighting {
   illumination: number | null;
   periodMs: number | null;
   looks: { count: number; spacingMs: number };
+  /** ± share each revisit's period wanders (0: exact). */
+  wobble: number;
 }
 
 const GOLDEN = 0.6180339887498949;
@@ -316,6 +320,23 @@ const GOLDEN = 0.6180339887498949;
  * on a few places of the cycle when T is a whole number of cycles, and every
  * one can miss the dwells on its band — 0% where the true chance is the share
  * of the cycle the beam and its dwells overlap. */
+/** When the beam's next revisit starts, after the one at `a` (the k-th, from starting phase j): a period later, give
+ * or take the wobble — a different, fixed amount each revisit, so a scan that's a whole number of cycles doesn't
+ * stay in step for ever, as no real antenna does. */
+export function nextRevisit(a: number, k: number, j: number, periodMs: number, wobble: number): number {
+  if (!(wobble > 0)) return a + periodMs;
+  return a + periodMs * (1 + wobble * (2 * hash01(j, k) - 1));
+}
+
+/** A fixed pseudo-random number in [0, 1) for (j, k): independent from one revisit to the next, so the wobble adds
+ * up as a real scan's drift does (a low-discrepancy sequence would cancel itself out and never drift). */
+function hash01(j: number, k: number): number {
+  let h = Math.imul(j + 1, 0x9e3779b1) ^ Math.imul(k + 1, 0x85ebca77);
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 export function beamPhase(j: number, periodMs: number, cycle: number): number {
   const a = j % 8;
   const b = Math.floor(j / 8);
@@ -352,7 +373,7 @@ function phaseHits(j: number, ws: Window[], cycle: number, need: number, light: 
   }
   const { illumination, periodMs, looks } = light;
   const phase = beamPhase(j, periodMs, cycle);
-  for (let a = phase - periodMs; a < limit && hits.length < q; a += periodMs) {
+  for (let a = phase - periodMs, r = 0; a < limit && hits.length < q; a = nextRevisit(a, r++, j, periodMs, light.wobble)) {
     for (let k = 0; k < looks.count && hits.length < q; k++) {
       const start = a + k * looks.spacingMs;
       const s = Math.max(start, 0);
@@ -451,6 +472,9 @@ function reach(m: PlannerMode, dwells: PlannerDwell[], bw: number) {
   return { segs: [{ covering: [...share.keys()], width: 1 }], share, coverage, spread: true };
 }
 
+/** The settings' scan wobble as a share (0–0.2). */
+const wobbleOf = (s: PlannerSettings) => Math.min(0.2, Math.max(0, (s.scanWobblePct ?? 0) / 100));
+
 /** The beamwidth a Mode's illumination is worked out with: its own (its scan's
  * or its Emitter's), else the planner's default. */
 export function beamOf(m: PlannerMode, s: PlannerSettings): number {
@@ -504,6 +528,7 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   const onOffMs: [number, number] | null = m.onOffS && m.onOffS[0] > 0 && m.onOffS[1] > 0 ? [m.onOffS[0] * 1000, m.onOffS[1] * 1000] : null;
   const looks = m.looks && m.looks.count > 1 ? m.looks : { count: 1, spacingMs: 0 };
   const blanked = Math.min(1, Math.max(0, m.blankedShare ?? 0));
+  const wobble = wobbleOf(s);
   const fromScan = set(m.scanIlluminationMs);
   const own = fromScan ?? set(m.illuminationTimeMs);
   // Never longer than the scan itself.
@@ -540,7 +565,7 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
         samples.push({ t: Infinity, c: Infinity, w, phase: -1 });
         continue;
       }
-      const { first, confirm } = play(ws, cycle, need, { illumination, periodMs: T, looks }, onOffMs, q, longLimit);
+      const { first, confirm } = play(ws, cycle, need, { illumination, periodMs: T, looks, wobble }, onOffMs, q, longLimit);
       const share = w / first.length;
       const trackedAtAll = confirm.some((t) => Number.isFinite(t));
       for (let k = 0; k < first.length; k++) {
@@ -674,6 +699,8 @@ export interface ModeTimeline {
   /** The beam's time on the Platform each scan, ms (null: all the time), and when one starts: beams start at beamStartMs + k × period. */
   illuminationMs: number | null;
   beamStartMs: number | null;
+  /** When each revisit's beam starts, ms (the first is beamStartMs): a period apart, give or take the scan wobble. */
+  revisitsMs: number[];
 }
 
 export function modeTimeline(
@@ -708,7 +735,7 @@ export function modeTimeline(
   const illumination = T == null ? null : Math.min(T, own ?? (T * beamOf(m, s)) / 360);
   const looks = m.looks && m.looks.count > 1 ? m.looks : { count: 1, spacingMs: 0 };
   const onOffMs: [number, number] | null = m.onOffS && m.onOffS[0] > 0 && m.onOffS[1] > 0 ? [m.onOffS[0] * 1000, m.onOffS[1] * 1000] : null;
-  const light: Lighting = { illumination, periodMs: T, looks };
+  const light: Lighting = { illumination, periodMs: T, looks, wobble: wobbleOf(s) };
   const horizon = s.horizonS * 1000;
   const longLimit = Math.min(600_000, Math.max(horizon, 40 * Math.max(T ?? 0, cycle)));
   const q = Math.max(1, m.confirmationQuantity ?? 1);
@@ -739,14 +766,17 @@ export function modeTimeline(
       if (start + w.length > 0 && start < span) receiver.push({ ...w, start });
     }
   let beams: [number, number][] | null = null;
+  const revisits: number[] = [];
   if (illumination != null && T != null) {
     beams = [];
     const ph = beamPhase(j, T, cycle);
-    for (let a = ph - T; a < span && beams.length < 3000; a += T)
+    for (let a = ph - T, r = 0; a < span && beams.length < 3000; a = nextRevisit(a, r++, j, T, light.wobble)) {
+      revisits.push(a);
       for (let k = 0; k < looks.count; k++) {
         const b0 = a + k * looks.spacingMs;
         if (b0 + illumination > 0 && b0 < span) beams.push([Math.max(0, b0), Math.min(span, b0 + illumination)]);
       }
+    }
   }
   const on = onOffMs ? onParts(shift, shift + span, gateFor(onOffMs, j)).map(([a, b]) => [a - shift, b - shift] as [number, number]) : null;
   const ring = usable.map((d, i) => ({
@@ -758,7 +788,7 @@ export function modeTimeline(
     enough: ws.some((w) => w.start >= starts[i] - EPS && w.start < starts[i] + d.dwell_time_ms),
   }));
   const beamStartMs = illumination != null && T != null ? beamPhase(j, T, cycle) - T : null;
-  return { spanMs: span, cycleMs: cycle, needMs: need, receiver, beams, on, hits, phase: j, periodMs: T, shiftMs: shift, ring, illuminationMs: illumination, beamStartMs };
+  return { spanMs: span, cycleMs: cycle, needMs: need, receiver, beams, on, hits, phase: j, periodMs: T, shiftMs: shift, ring, illuminationMs: illumination, beamStartMs, revisitsMs: revisits };
 }
 
 const ISSUE_ORDER: Issue[] = ["not_covered", "too_short", "illumination_too_short", "synchronism", "partly_covered", "slow", "ok"];

@@ -33,7 +33,7 @@ const mode = (over: Partial<PlannerMode> = {}): PlannerMode => ({
   ...over,
 });
 const dwell = (freq: number, time: number, collect = 50): PlannerDwell => ({ freq_mhz: freq, dwell_time_ms: time, collect_time_ms: collect });
-const S = { ...DEFAULT_SETTINGS, horizonS: 10 };
+const S = { ...DEFAULT_SETTINGS, horizonS: 10, scanWobblePct: 0 };
 
 describe("whole collects", () => {
   it("rounds a dwell up to whole collects", () => {
@@ -182,7 +182,7 @@ describe("intercept in time", () => {
 });
 
 describe("pulse groups, on/off, blanking, looks, scan-on-scan", () => {
-  const S2 = { pulses: 8, within: "dwell" as const, beamwidthDeg: 3, horizonS: 10 };
+  const S2 = { pulses: 8, within: "dwell" as const, beamwidthDeg: 3, horizonS: 10, scanWobblePct: 0 };
   const one = [{ freq_mhz: 9400, dwell_time_ms: 100, collect_time_ms: 50 }];
   const base = {
     key: "k",
@@ -237,7 +237,7 @@ describe("pulse groups, on/off, blanking, looks, scan-on-scan", () => {
 });
 
 describe("spread RF: agile, hopping, several at once", () => {
-  const S3 = { pulses: 8, within: "dwell" as const, beamwidthDeg: 3, horizonS: 10 };
+  const S3 = { pulses: 8, within: "dwell" as const, beamwidthDeg: 3, horizonS: 10, scanWobblePct: 0 };
   const m = {
     key: "k",
     emitterId: "e",
@@ -330,8 +330,10 @@ describe("what the result is made of", () => {
     ]);
     expect(tl.periodMs).toBe(2000);
     expect(tl.illuminationMs).toBe(50);
-    // Beams start at beamStartMs + k × period (the second drawn: the first may be cut at 0).
-    expect(((tl.beams![1][0] - tl.beamStartMs!) % 2000 + 2000) % 2000).toBeCloseTo(0, 6);
+    // Beams start at its revisits, the first at beamStartMs, about a period apart (the second drawn: the first may be cut at 0).
+    expect(tl.revisitsMs[0]).toBe(tl.beamStartMs);
+    expect(tl.revisitsMs.some((r) => Math.abs(r - tl.beams![1][0]) < 1e-6)).toBe(true);
+    expect(Math.abs(tl.revisitsMs[1] - tl.revisitsMs[0] - 2000)).toBeLessThanOrEqual(2000 * (S.scanWobblePct / 100) + 1e-6);
   });
 });
 
@@ -375,10 +377,20 @@ describe("POI that isn't 0% for want of sampling or data", () => {
     // 6 s scan, 50 ms beam: in step with a 1 s cycle. A look of 8 ms fits where the beam meets the 100 ms dwell —
     // (100 + 50 − 2 × 8) / 1000 ≈ 13% of the cycle. It used to come out 0%: the starting moments, 6000 ÷ 72 ms
     // apart, landed on a dozen places of the cycle, all missing the dwell.
-    const p = planMode(M({ scanS: [6, 6], scanFrom: "mode", illuminationTimeMs: 50 }), tenDwells, 500, minute);
+    const exact = { ...minute, scanWobblePct: 0 };
+    const p = planMode(M({ scanS: [6, 6], scanFrom: "mode", illuminationTimeMs: 50 }), tenDwells, 500, exact);
     expect(p.issue).toBe("synchronism");
     expect(p.pConfirm).toBeGreaterThan(0.09);
     expect(p.pConfirm).toBeLessThan(0.18);
+  });
+
+  it("a scan that wobbles, as real ones do, doesn't stay in step for ever", () => {
+    const m = M({ scanS: [2, 2], scanFrom: "mode", illuminationTimeMs: 20 });
+    const exact = planMode(m, tenDwells, 500, { ...minute, scanWobblePct: 0 });
+    const wobbly = planMode(m, tenDwells, 500, { ...minute, scanWobblePct: 1 });
+    expect(exact.issue).toBe("synchronism");
+    // ±1% of 2 s each revisit drifts it some 60 ms over a minute: more of the 1 s cycle tried than the 104 ms it was stuck on.
+    expect(wobbly.pConfirm).toBeGreaterThan(exact.pConfirm + 0.05);
   });
 
   it("averages over its EW Group's range, not its worst end, and says it's an estimate", () => {
