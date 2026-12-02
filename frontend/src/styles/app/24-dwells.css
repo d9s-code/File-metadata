@@ -333,3 +333,6 @@ label.dwell-bandwidth { display: inline-flex; flex-direction: row; align-items: 
 .pb-issue-sum { font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scan-poi-curve { width: 100%; height: auto; display: block; }
 .scan-live strong.scan-poi { color: var(--badge-green-fg); font-size: 1.25rem; }
+.scan-start { border: 1px solid var(--border-subtle, var(--border)); border-radius: 6px; padding: 0.55rem 0.8rem; font-size: 0.86rem; }
+.scan-start ul { list-style: none; margin: 0.35rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.scan-start-who { display: inline-block; min-width: 6.5rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }

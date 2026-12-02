@@ -181,13 +181,13 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
     case "illumination_too_short":
       return `Its illumination time is ~${ms(p.illuminationMs)} a scan, but ${s.pulses} pulses take ${ms(p.needMs)} — no dwell can fix that: fewer pulses to detect, or it's caught only when it stops scanning.`;
     case "synchronism":
-      return `The ${ms(cycle)} cycle keeps missing its scan: ${pct(p.lockedOut)} of starting moments are never caught. Change the cycle by a collect or so.`;
+      return `The ${ms(cycle)} cycle keeps missing its scan: from ${pct(p.lockedOut)} of starting moments it never gets a track. Change the cycle by a collect or so.`;
     case "partly_covered": {
       const gaps = uncoveredParts(p.mode.rf, dwells, bw);
       return `The dwells reach ${pct(p.coverage)} of its RF${gaps.length ? ` — not ${gaps.slice(0, 2).map((g) => mhz([g.lo, g.hi])).join(", ")}${gaps.length > 2 ? "…" : ""}` : ""}.`;
     }
     case "slow":
-      return `Caught within ${num(s.horizonS)} s from ${pct(p.pWithin)} of starts — come back to its band more often than every ${ms(p.revisitMs)}, or dwell longer there.`;
+      return `Tracked within ${num(s.horizonS)} s from ${pct(p.pConfirm)} of starts — come back to its band more often than every ${ms(p.revisitMs)}, or dwell longer there.`;
     default:
       return "";
   }
@@ -258,7 +258,8 @@ function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usa
         : p.issue === "slow"
           ? "warn"
           : "good";
-  const result = p.coverage === 0 ? "bad" : tone(p.pWithin);
+  const result = p.coverage === 0 ? "bad" : tone(p.pConfirm);
+  const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
   const gaps = p.coverage > 0 && p.coverage < 1 ? uncoveredParts(p.mode.rf, usable, bandwidth) : [];
   const ill = illuminationNote(p, settings);
   const scanText = p.illuminationMs == null ? "its beam is on us all the time" : `its beam is on us ${ms(p.illuminationMs)}${p.periodMs ? ` every ${ms(p.periodMs)}` : ""}`;
@@ -294,7 +295,7 @@ function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usa
           <>
             {scanText}
             {ill && <span title={ill.title}> ({ill.short})</span>}
-            {p.issue === "synchronism" && ` — in step: ${pct(p.lockedOut)} of moments never caught`}
+            {p.issue === "synchronism" && ` — in step: from ${pct(p.lockedOut)} of moments never a track`}
             {p.issue === "illumination_too_short" && " — shorter than it needs"}
             {p.slideMs != null && p.slideMs > 0 && p.issue !== "synchronism" && ` · our looks slide ${ms(p.slideMs)} a scan`}
             <ScanNote mode={p.mode} />
@@ -307,12 +308,13 @@ function ModeSteps({ p, usable, settings, bandwidth, cycle }: { p: ModePlan; usa
         state={result}
         value={
           <>
-            {pct(p.pWithin)} <span className="pb-unit">in {num(settings.horizonS)} s</span>
+            {pct(p.pConfirm)} <span className="pb-unit">POI in {num(settings.horizonS)} s</span>
           </>
         }
       >
-        {Number.isFinite(p.medianMs) ? `typically after ${ms(p.medianMs)}` : "typically never"}
-        {(p.mode.confirmationQuantity ?? 1) > 1 && ` · ×${p.mode.confirmationQuantity}: ${pct(p.pConfirm)}`}
+        {q > 1 ? `a track: ${q} intercepts · ` : ""}
+        {Number.isFinite(p.medianTrackMs) ? `typically after ${ms(p.medianTrackMs)}` : "typically never"}
+        {q > 1 && ` · first intercept ${pct(p.pWithin)} in ${num(settings.horizonS)} s`}
       </Step>
       <div className="pb-todo">
         <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
@@ -394,12 +396,12 @@ function PlannerBoard({ plans, usable, settings, bandwidth, cycle }: { plans: Mo
                   ))}
                 {!counts.has("not_covered") && [...counts.keys()].every((k) => k === "ok") && <span className="planner-issue good">all OK</span>}
               </span>
-              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: ${pct(worst.pWithin)} within ${num(settings.horizonS)} s`}>
-                <span className={`pb-fill ${tone(worst.pWithin)}`} style={{ width: `${Math.max(1, worst.pWithin * 100)}%` }} />
+              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: POI ${pct(worst.pConfirm)} within ${num(settings.horizonS)} s (a track: its confirmation quantity of intercepts)`}>
+                <span className={`pb-fill ${tone(worst.pConfirm)}`} style={{ width: `${Math.max(1, worst.pConfirm * 100)}%` }} />
               </span>
               <span className="pb-score">
-                <strong className={`pb-pct ${tone(worst.pWithin)}`}>{pct(worst.pWithin)}</strong>
-                <span className="hint-text"> · {Number.isFinite(worst.medianMs) ? `typically ${ms(worst.medianMs)}` : "typically never"}</span>
+                <strong className={`pb-pct ${tone(worst.pConfirm)}`}>{pct(worst.pConfirm)}</strong>
+                <span className="hint-text"> POI · {Number.isFinite(worst.medianTrackMs) ? `typically ${ms(worst.medianTrackMs)}` : "typically never"}</span>
               </span>
             </button>
             {isOpen && (
@@ -658,7 +660,12 @@ export function DwellPlanner({
                 part of the scan takes longer than {num(settings.horizonS)} s, or when it&apos;s nothing (in step). <strong>Break the synchronism</strong>{" "}
                 tries one to three collects more on each dwell and keeps the best. ▸ Its scan against our cycle, under a Mode, plays its scan against the dwell cycle, with all 72 starting moments.
               </li>
-              <li>Confirmation is taken as its confirmation quantity of intercepts, one per look. Changes keep dwell times whole numbers of their collects.</li>
+              <li>
+                The result is its <strong>probability of intercept (POI)</strong>: the share of starting moments that get a <strong>track</strong> within{" "}
+                {num(settings.horizonS)} s — its <strong>confirmation quantity</strong> of intercepts, each a look on its band long enough for the pulses
+                that match it while its beam is on us (several looks in one pass of the beam are several intercepts; one look, one). The first intercept
+                alone is shown beside it. Changes keep dwell times whole numbers of their collects.
+              </li>
             </ul>
           </details>
         </>

@@ -334,3 +334,25 @@ describe("what the result is made of", () => {
     expect(((tl.beams![1][0] - tl.beamStartMs!) % 2000 + 2000) % 2000).toBeCloseTo(0, 6);
   });
 });
+
+describe("a track: its confirmation quantity of intercepts", () => {
+  it("is the POI that counts; several looks in one pass of the beam are several intercepts", () => {
+    // A 100 ms cycle, half of it on its band; its beam on us 400 ms every 2 s: four looks a pass.
+    const dwells = [dwell(9400, 50, 0), dwell(3000, 50, 0)];
+    const m = mode({ scanS: [2, 2], illuminationTimeMs: 400, confirmationQuantity: 2 });
+    const p = planMode(m, dwells, 10, S);
+    expect(p.pConfirm).toBeCloseTo(1, 9);
+    // The second intercept comes in the same pass, not a scan later.
+    expect(p.medianTrackMs - p.medianMs).toBeLessThan(400);
+    expect(p.samples.every((x) => x.c >= x.t)).toBe(true);
+  });
+
+  it("decides the result: three intercepts needed, rarely in time, is slow even when the first comes quickly", () => {
+    const dwells = [dwell(9400, 100), dwell(3000, 950)];
+    const one = planMode(mode({ scanS: [3, 3], illuminationTimeMs: 300, confirmationQuantity: 1 }), dwells, 10, S);
+    const three = planMode(mode({ scanS: [3, 3], illuminationTimeMs: 300, confirmationQuantity: 3 }), dwells, 10, S);
+    expect(three.pConfirm).toBeLessThan(one.pConfirm);
+    expect(three.pWithin).toBeCloseTo(one.pWithin, 9);
+    expect(three.medianTrackMs).toBeGreaterThan(three.medianMs);
+  });
+});

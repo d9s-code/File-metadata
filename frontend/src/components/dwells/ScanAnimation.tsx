@@ -2,9 +2,10 @@
  * radar's beam sweeping round past the Platform (lit while it's on it), on
  * the right our dwell cycle going round (the dwells on its band lit), and
  * below them both over time, with every intercept as it happens and the
- * numbers so far. Under it, all 72 starting moments at once: when each is
- * first intercepted — what "caught within 10 s" and "typically after" are
- * made of. Picking one plays it. */
+ * numbers so far, and the probability of intercept climbing. Under it, all
+ * 72 starting moments at once: when each has a track (its confirmation
+ * quantity of intercepts) — what the POI and "typically after" are made of.
+ * Picking one plays it. */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { PHASES, modeTimeline, type ModePlan, type PlannerDwell, type PlannerSettings } from "./dwellPlanner";
 import { timeText } from "../pulses/PulseTrainChart";
@@ -22,8 +23,9 @@ const AXIS = { width: 1200, left: 150, right: 1130, never: 1170 };
 
 const msText = (ms: number) => timeText(ms * 1000);
 const pctText = (v: number) => `${Math.round(v * 100)}%`;
-/** The probability of intercept by time t: the share of starting moments (weighted) first intercepted by then. */
-const poiAt = (samples: ModePlan["samples"], t: number) => samples.reduce((n, s) => (s.t <= t ? n + s.w : n), 0);
+/** The probability of intercept by time t: the share of starting moments (weighted) with a track by then — its
+ * confirmation quantity of intercepts (`c`) — or, `first`, with a first intercept (`t`). */
+const poiAt = (samples: ModePlan["samples"], t: number, first = false) => samples.reduce((n, s) => ((first ? s.t : s.c) <= t ? n + s.w : n), 0);
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 /** A pie slice from angle a to b (degrees, 0 at the top, clockwise). */
@@ -46,7 +48,12 @@ function reducedMotion(): boolean {
 
 export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePlan; dwells: PlannerDwell[]; bw: number; settings: PlannerSettings }) {
   const [phase, setPhase] = useState<number | null>(null);
-  const tl = useMemo(() => modeTimeline(p.mode, dwells, bw, settings, phase ?? undefined, p.periodMs), [p, dwells, bw, settings, phase]);
+  // Long enough for every starting moment's track to fit on the axis (those that get one).
+  const lastTrack = useMemo(() => p.samples.reduce((m, x) => (Number.isFinite(x.c) ? Math.max(m, x.c) : m), 0), [p]);
+  const tl = useMemo(
+    () => modeTimeline(p.mode, dwells, bw, settings, phase ?? undefined, p.periodMs, lastTrack * 1.05),
+    [p, dwells, bw, settings, phase, lastTrack],
+  );
   const span = tl?.spanMs ?? 1;
   const [speed, setSpeed] = useState(() => SPEEDS.find((s) => span / s <= 25_000) ?? 10);
   const [t, setT] = useState(0);
@@ -92,6 +99,7 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
   const at = tl.ring.find((d) => pos >= d.start && pos < d.start + d.length) ?? tl.ring[tl.ring.length - 1];
   const listening = !!at && at.covers && at.enough;
   const done = tl.hits.filter((h) => h <= t);
+  const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
   const flash = done.length > 0 && t - done[done.length - 1] < Math.max(150 * speed, Math.min(cycle, T ?? cycle) * 0.15);
   const horizon = settings.horizonS * 1000;
 
@@ -197,7 +205,11 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
         <dl className="scan-live" aria-live="off">
           <dt>POI</dt>
           <dd>
-            <strong className="scan-poi">{pctText(poiAt(p.samples, t))}</strong> <span className="hint-text">by now · {pctText(p.pWithin)} by {msText(horizon)}</span>
+            <strong className="scan-poi">{pctText(poiAt(p.samples, t))}</strong>{" "}
+            <span className="hint-text">
+              by now · {pctText(p.pConfirm)} by {msText(horizon)}
+              {q > 1 ? ` · a track: ${q} intercepts` : ""}
+            </span>
           </dd>
           <dt>Time</dt>
           <dd>
@@ -213,9 +225,20 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
           <dd>{Math.floor((t + tl.shiftMs) / cycle)}</dd>
           <dt>Intercepts</dt>
           <dd>
-            <strong className={done.length ? "scan-good" : undefined}>{done.length}</strong>
+            <strong className={done.length >= q ? "scan-good" : undefined}>{done.length}</strong>
+            {q > 1 && <span className="hint-text"> of {q} for a track</span>}
             {done.length > 0 && <span className="hint-text"> · first at {msText(done[0])}</span>}
-            {done.length > 0 && done[0] > horizon && <span className="scan-late"> — after the {msText(horizon)} allowed</span>}
+          </dd>
+          <dt>Track</dt>
+          <dd>
+            {done.length >= q ? (
+              <>
+                <strong className={done[q - 1] <= horizon ? "scan-good" : "scan-late"}>at {msText(done[q - 1])}</strong>
+                {done[q - 1] > horizon && <span className="scan-late"> — after the {msText(horizon)} allowed</span>}
+              </>
+            ) : (
+              <span className="hint-text">not yet — {q - done.length} more intercept{q - done.length === 1 ? "" : "s"} needed</span>
+            )}
           </dd>
           <dt>Needs</dt>
           <dd>
@@ -262,17 +285,80 @@ export function ScanAnimation({ plan: p, dwells, bw, settings }: { plan: ModePla
             ))}
           </select>
         </label>
-        <span className="hint-text">
-          {phase == null ? "Playing the worst starting moment" : `Starting moment ${phase + 1} of ${PHASES}`}
-          {phase != null && (
-            <button type="button" className="link-button" onClick={() => setPhase(null)}>
-              back to the worst
-            </button>
-          )}
-        </span>
+        {phase != null && (
+          <button type="button" className="link-button" onClick={() => setPhase(null)}>
+            Back to the worst starting moment
+          </button>
+        )}
       </div>
+      <StartingMoment tl={tl} q={q} horizon={horizon} worst={phase == null} />
 
       <StartsStrip plan={p} horizon={horizon} phase={tl.phase} spanMs={tl.spanMs} onPick={setPhase} />
+    </div>
+  );
+}
+
+/** What the starting moment played means, for the radar and for our dwells: where its beam points and where
+ * we are in our cycle at time 0, when the beam first reaches us and we're first on its band — and what comes of it. */
+function StartingMoment({ tl, q, horizon, worst }: { tl: NonNullable<ReturnType<typeof modeTimeline>>; q: number; horizon: number; worst: boolean }) {
+  const scanning = tl.illuminationMs != null && tl.periodMs != null && tl.beamStartMs != null;
+  const T = tl.periodMs ?? 0;
+  const ill = tl.illuminationMs ?? 0;
+  // The radar at time 0: how far its beam is round from us, and when it's next on us.
+  const angle0 = scanning ? mod(((0 - (tl.beamStartMs! + ill / 2)) / T) * 360, 360) : 0;
+  const onNow = scanning && (tl.beams ?? []).some(([a, b]) => a <= 0 && b > 0);
+  const nextBeam = scanning ? (tl.beams ?? []).find(([a]) => a > 0)?.[0] ?? null : null;
+  // Our cycle at time 0: how far into it, which dwell, and when we're next on its band.
+  const pos0 = mod(tl.shiftMs, tl.cycleMs);
+  const at0 = tl.ring.find((d) => pos0 >= d.start && pos0 < d.start + d.length) ?? tl.ring[0];
+  const nextBand = tl.receiver.find((l) => l.enough && l.start + l.length > 0);
+  const track = tl.hits.length >= q ? tl.hits[q - 1] : null;
+  return (
+    <div className="scan-start" aria-label="The starting moment played">
+      <strong>
+        {worst ? "The worst starting moment" : `Starting moment ${tl.phase + 1} of ${PHASES}`}
+      </strong>{" "}
+      <span className="hint-text">
+        — one of {PHASES} ways its scan and our cycle can line up when we start listening, spread evenly over its scan{worst ? "; this one is the slowest to a track" : ""}.
+      </span>
+      <ul>
+        <li>
+          <span className="scan-start-who">The radar</span>
+          {scanning ? (
+            onNow ? (
+              <>its beam is on us from the start (on us {msText(ill)} each {msText(T)} scan).</>
+            ) : (
+              <>
+                its beam points {Math.round(angle0)}° round from us — it reaches us after {nextBeam != null ? <strong>{msText(nextBeam)}</strong> : "—"}, then
+                every {msText(T)}, {msText(ill)} each time.
+              </>
+            )
+          ) : (
+            <>its beam is on us all the time (not scanning, or tracking us) — only our cycle&apos;s start matters.</>
+          )}
+        </li>
+        <li>
+          <span className="scan-start-who">Our dwells</span>
+          {at0 ? (
+            <>
+              we start {pos0 < 0.5 ? "at the start of" : `${msText(pos0)} into`} our {msText(tl.cycleMs)} cycle, in dwell {at0.n} ({at0.freqMhz} MHz{at0.covers ? ", on its band" : ""}) — first on its band
+              long enough {nextBand ? (nextBand.start <= 0 ? <>right away</> : <>after <strong>{msText(nextBand.start)}</strong></>) : "never"}.
+            </>
+          ) : null}
+        </li>
+        <li>
+          <span className="scan-start-who">So</span>
+          {track != null ? (
+            <>
+              the {q > 1 ? `${q} intercepts a track needs come` : "intercept comes"} {q > 1 ? `— the last at` : "at"} <strong>{msText(track)}</strong>
+              {track > horizon ? `, after the ${msText(horizon)} allowed` : `, within the ${msText(horizon)} allowed`}
+              {worst ? " — no starting moment takes longer." : "."}
+            </>
+          ) : (
+            <>no track, however long: our looks on its band keep missing its beam — in step with its scan.</>
+          )}
+        </li>
+      </ul>
     </div>
   );
 }
@@ -354,20 +440,26 @@ function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: num
   const height = top + plotH + 22;
   const x = (v: number) => left + (Math.min(Math.max(v, 0), spanMs) / spanMs) * (right - left);
   const y = (v: number) => top + plotH * (1 - v);
-  // A step up at each starting moment's first intercept.
-  const steps = p.samples.filter((s) => Number.isFinite(s.t) && s.t <= spanMs).sort((a, b) => a.t - b.t);
-  let level = 0;
-  let d = `M${x(0)},${y(0)}`;
-  for (const s of steps) {
-    d += ` H${x(s.t)}`;
-    level += s.w;
-    d += ` V${y(level)}`;
-  }
-  d += ` H${x(spanMs)}`;
+  const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
+  /** A step up at each starting moment's track (or first intercept). */
+  const curve = (first: boolean) => {
+    const at = (s: ModePlan["samples"][number]) => (first ? s.t : s.c);
+    const steps = p.samples.filter((s) => Number.isFinite(at(s)) && at(s) <= spanMs).sort((a, b) => at(a) - at(b));
+    let level = 0;
+    let path = `M${x(0)},${y(0)}`;
+    for (const s of steps) {
+      path += ` H${x(at(s))}`;
+      level += s.w;
+      path += ` V${y(level)}`;
+    }
+    return `${path} H${x(spanMs)}`;
+  };
+  const d = curve(false);
+  const firstD = q > 1 ? curve(true) : null;
   const area = `${d} V${y(0)} Z`;
   const now = poiAt(p.samples, t);
   const atHorizon = poiAt(p.samples, horizon);
-  const ever = p.samples.reduce((n, s) => (Number.isFinite(s.t) ? n + s.w : n), 0);
+  const ever = p.samples.reduce((n, s) => (Number.isFinite(s.c) ? n + s.w : n), 0);
   return (
     <svg className="scan-poi-curve" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Probability of intercept over time: ${pctText(now)} by now, ${pctText(atHorizon)} by ${msText(horizon)}`}>
       <defs>
@@ -378,6 +470,9 @@ function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: num
       <text x={left - 8} y={top + plotH / 2 + 4} textAnchor="end" fontSize="11" fill={INK}>
         Probability of intercept
       </text>
+      <text x={left - 8} y={top + plotH / 2 + 18} textAnchor="end" fontSize="9.5" fill={INK}>
+        {q > 1 ? `a track: ${q} intercepts` : "a track: 1 intercept"}
+      </text>
       {[0, 0.5, 1].map((v) => (
         <g key={v}>
           <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="var(--viz-grid, var(--border))" strokeDasharray={v === 0 ? undefined : "2 4"} />
@@ -386,6 +481,11 @@ function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: num
           </text>
         </g>
       ))}
+      {firstD && (
+        <path d={firstD} fill="none" stroke="var(--text)" strokeWidth="1.25" strokeDasharray="3 3" opacity="0.45">
+          <title>First intercept — one of the {q} a track needs</title>
+        </path>
+      )}
       {/* The whole curve, faint; up to the playhead, solid. */}
       <path d={d} fill="none" stroke={GOOD} strokeWidth="1.5" opacity="0.3" />
       <g clipPath={`url(#${clip})`}>
@@ -393,8 +493,8 @@ function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: num
         <path d={d} fill="none" stroke={GOOD} strokeWidth="2.5" />
       </g>
       {ever < 1 - 1e-6 && (
-        <text x={right} y={y(ever) - 4} textAnchor="end" fontSize="10" fill={BAD}>
-          never above {pctText(ever)} — {pctText(1 - ever)} of starting moments never caught
+        <text x={(left + right) / 2} y={y(ever) - 6} textAnchor="middle" fontSize="10" fill={BAD}>
+          never above {pctText(ever)} — from {pctText(1 - ever)} of starting moments never a track
         </text>
       )}
       {horizon <= spanMs && (
@@ -419,13 +519,14 @@ function PoiCurve({ plan: p, spanMs, t, horizon }: { plan: ModePlan; spanMs: num
         {pctText(now)}
       </text>
       <text x={left} y={height - 4} fontSize="10" fill={INK}>
-        The share of the {PHASES} starting moments intercepted by then — it climbs each time another one is first caught.
+        The share of the {PHASES} starting moments with a track by then — its {q} intercept{q === 1 ? "" : "s"}, each a look on its band long enough for
+        the pulses that match it while the beam is on us.{q > 1 ? " Dashed: the first intercept." : ""}
       </text>
     </svg>
   );
 }
 
-/** Every starting moment as a dot at when it's first intercepted: inside the time allowed, after it, or never. */
+/** Every starting moment as a dot at when it has its track: inside the time allowed, after it, or never. */
 function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePlan; horizon: number; phase: number; spanMs: number; onPick: (j: number) => void }) {
   // The same time axis as above; a later one (past what's drawn) at its end, a never one in a column of its own.
   const xMax = spanMs;
@@ -434,7 +535,7 @@ function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePl
   // Stacked in columns of 7 px so none hides another.
   const stacks = new Map<number, number>();
   const dots = p.samples.map((s) => {
-    const col = Math.round(x(s.t) / 7);
+    const col = Math.round(x(s.c) / 7);
     const k = stacks.get(col) ?? 0;
     stacks.set(col, k + 1);
     return { ...s, cx: col * 7, k };
@@ -442,11 +543,12 @@ function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePl
   const tallest = Math.max(1, ...stacks.values());
   const base = 18 + Math.min(tallest, 9) * 7;
   const height = base + 30;
-  const within = p.samples.filter((s) => s.t <= horizon).reduce((n, s) => n + s.w, 0);
+  const within = p.samples.filter((s) => s.c <= horizon).reduce((n, s) => n + s.w, 0);
+  const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   return (
     <div className="scan-starts">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="When each starting moment is first intercepted">
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="When each starting moment has a track">
         <text x={left - 8} y={base - 2} textAnchor="end" fontSize="11" fill={INK}>
           {PHASES} starting moments
         </text>
@@ -455,11 +557,11 @@ function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePl
         <text x={x(horizon) + 4} y={14} fontSize="10" fill={WARN}>
           {msText(horizon)} allowed
         </text>
-        {Number.isFinite(p.medianMs) && (
+        {Number.isFinite(p.medianTrackMs) && (
           <g>
-            <line x1={x(p.medianMs)} x2={x(p.medianMs)} y1={10} y2={base + 4} stroke="var(--text)" strokeDasharray="2 3" />
-            <text x={x(p.medianMs)} y={base + 26} textAnchor="middle" fontSize="10" fill="var(--text)">
-              typically {msText(p.medianMs)}
+            <line x1={x(p.medianTrackMs)} x2={x(p.medianTrackMs)} y1={10} y2={base + 4} stroke="var(--text)" strokeDasharray="2 3" />
+            <text x={x(p.medianTrackMs)} y={base + 26} textAnchor="middle" fontSize="10" fill="var(--text)">
+              typically {msText(p.medianTrackMs)}
             </text>
           </g>
         )}
@@ -469,13 +571,13 @@ function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePl
             cx={d.cx}
             cy={base - Math.min(d.k, 8) * 7}
             r={d.phase === phase ? 4.5 : 3}
-            fill={!Number.isFinite(d.t) ? BAD : d.t <= horizon ? GOOD : WARN}
+            fill={!Number.isFinite(d.c) ? BAD : d.c <= horizon ? GOOD : WARN}
             stroke={d.phase === phase ? "var(--text)" : "none"}
             strokeWidth="1.5"
             style={{ cursor: d.phase >= 0 ? "pointer" : undefined }}
             onClick={() => d.phase >= 0 && onPick(d.phase)}
           >
-            <title>{`Starting moment ${d.phase + 1}: ${Number.isFinite(d.t) ? `first intercept at ${msText(d.t)}` : "never intercepted"} — click to play it`}</title>
+            <title>{`Starting moment ${d.phase + 1}: ${Number.isFinite(d.c) ? `a track at ${msText(d.c)}` : "never a track"}${Number.isFinite(d.t) && q > 1 ? ` (first intercept at ${msText(d.t)})` : ""} — click to play it`}</title>
           </circle>
         ))}
         <line x1={left} x2={right} y1={base + 8} y2={base + 8} stroke="var(--viz-axis)" />
@@ -487,9 +589,9 @@ function StartsStrip({ plan: p, horizon, phase, spanMs, onPick }: { plan: ModePl
         </text>
       </svg>
       <p className="hint-text">
-        Each dot is one moment its scan could start against our cycle, at when it&apos;s first intercepted: <strong>{pct(within)}</strong> are within the{" "}
-        {msText(horizon)} allowed (green) — that&apos;s its chance; half are caught by <strong>{Number.isFinite(p.medianMs) ? msText(p.medianMs) : "never"}</strong>{" "}
-        (typically).{p.samples.some((s) => !Number.isFinite(s.t)) ? " Red: never caught — in step with its scan." : ""} Click a dot to play that one.
+        Each dot is one moment its scan could start against our cycle, at when it has a track ({q} intercept{q === 1 ? "" : "s"}): <strong>{pct(within)}</strong> are within
+        the {msText(horizon)} allowed (green) — that&apos;s its POI; half have one by <strong>{Number.isFinite(p.medianTrackMs) ? msText(p.medianTrackMs) : "never"}</strong>{" "}
+        (typically).{p.samples.some((s) => !Number.isFinite(s.c)) ? " Red: never a track — in step with its scan." : ""} Click a dot to play that one.
       </p>
     </div>
   );
