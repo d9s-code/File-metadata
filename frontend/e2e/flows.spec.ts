@@ -523,6 +523,9 @@ test("Dwell planner: builds the dwells for the Emitters chosen — a preview fir
   await planner.getByRole("button", { name: "Build the dwells" }).click();
   const box = planner.locator(".planner-auto-result");
   await expect(box).toContainText("Preview — nothing changes until you use it", { timeout: 60_000 });
+  // Drawn: the search (every cycle tried, the best so far) and the cycle it built.
+  await expect(box.getByRole("img", { name: /^The search: \d+ cycles tried/ })).toBeVisible();
+  await expect(box.getByRole("img", { name: /^One cycle of / })).toBeVisible();
   // Why: the stagger's band has its collect raised, and says so.
   await expect(box).toContainText("collect 2 × 50 ms: Stagger 30's 45 ms frame");
   // Each Mode, now → built.

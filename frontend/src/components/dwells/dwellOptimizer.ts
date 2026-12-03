@@ -62,6 +62,15 @@ export interface BandPlan {
   modes: number;
 }
 
+/** One cycle the search worked out: its mean and worst POI, its cycle, and whether it started a nudge (a few dwells changed at once). */
+export interface Attempt {
+  mean: number;
+  worst: number;
+  cycleMs: number;
+  value: number;
+  nudge: boolean;
+}
+
 export interface OptimizeResult {
   dwells: PlannerDwell[];
   bands: BandPlan[];
@@ -75,6 +84,8 @@ export interface OptimizeResult {
   evaluations: number;
   /** Whether it stopped for the budget, not because nothing more helped. */
   budgetHit: boolean;
+  /** Every cycle tried, in order — for drawing the search. */
+  trail: Attempt[];
 }
 
 /** Where a Mode must be heard: its RF range, or — hopping or diversity over channels — each channel. */
@@ -182,10 +193,21 @@ export function* optimizeSteps(modes: PlannerMode[], bw: number, s: PlannerSetti
   const o = { ...DEFAULT_OPTIMIZE, ...options };
   const bands = bandPlans(modes, bw, s, o);
   let evaluations = 0;
+  const trail: Attempt[] = [];
+  let nudging = false;
   const evaluate = (slots: Slot[]) => {
     evaluations++;
-    const plans = plan(modes, toDwells(slots, bands), bw, s);
-    return { slots, plans, value: objective(plans, s) };
+    const dwells = toDwells(slots, bands);
+    const plans = plan(modes, dwells, bw, s);
+    const value = objective(plans, s);
+    trail.push({
+      mean: plans.length ? plans.reduce((n, p) => n + p.pConfirm, 0) / plans.length : 0,
+      worst: plans.length ? Math.min(...plans.map((p) => p.pConfirm)) : 0,
+      cycleMs: dwells.reduce((n, d) => n + d.dwell_time_ms, 0),
+      value,
+      nudge: nudging,
+    });
+    return { slots, plans, value };
   };
   const result = (cur: ReturnType<typeof evaluate>, done: boolean, budgetHit: boolean): OptimizeResult => {
     const dwells = toDwells(cur.slots, bands);
@@ -198,6 +220,7 @@ export function* optimizeSteps(modes: PlannerMode[], bw: number, s: PlannerSetti
       cycleMs: dwells.reduce((n, d) => n + d.dwell_time_ms, 0),
       evaluations,
       budgetHit: budgetHit && !done,
+      trail: trail.slice(),
     };
   };
   if (!bands.length) return result({ slots: [], plans: plan(modes, [], bw, s), value: 0 }, true, false);
@@ -300,7 +323,9 @@ export function* optimizeSteps(modes: PlannerMode[], bw: number, s: PlannerSetti
       const step = 1 + Math.floor(rand() * 4);
       slots[i].n = Math.min(maxN(b), Math.max(b.minCollects, slots[i].n + (rand() < 0.5 ? -step : step)));
     }
+    nudging = true;
     const start = tryOut(slots);
+    nudging = false;
     if (!start) {
       budgetHit = true;
       break;

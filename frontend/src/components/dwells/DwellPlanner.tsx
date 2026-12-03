@@ -8,6 +8,7 @@ import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
 import { ScanAnimation } from "./ScanAnimation";
 import { DEFAULT_OPTIMIZE, optimizeSteps, type OptimizeResult } from "./dwellOptimizer";
+import { CycleStrip, PoiNowBuilt, SearchTrail } from "./AutoBuildGraphics";
 import {
   PLANNER_SETTINGS_KEY,
   addForUncovered,
@@ -882,14 +883,16 @@ function AutoBuild({
   const fill = Number(frameFill);
   const problem = !(base > 0) ? "Give a collect time above 0 ms." : !(Number.isInteger(fill) && fill >= 1) ? "The frame fit is a whole number, 1 or more." : picked.length === 0 ? "Choose at least one Emitter." : null;
   // The chosen Modes against the dwells as they stand, to compare.
+  // Worked out once a build (its Modes), not on every step of it.
+  const builtKeys = result?.keys.join("\n") ?? null;
   const before = useMemo(() => {
-    if (!result) return null;
-    const keys = new Set(result.keys);
+    if (builtKeys == null) return null;
+    const keys = new Set(builtKeys.split("\n"));
     const ps = plan(modes.filter((m) => keys.has(m.key)), usable, bandwidth, settings);
     return ps.length
       ? { mean: ps.reduce((n, p) => n + p.pConfirm, 0) / ps.length, worst: Math.min(...ps.map((p) => p.pConfirm)), byKey: new Map(ps.map((p) => [p.mode.key, p])) }
       : null;
-  }, [result, modes, usable, bandwidth, settings]);
+  }, [builtKeys, modes, usable, bandwidth, settings]);
 
   // Leaving the page stops a build.
   useEffect(
@@ -986,10 +989,18 @@ function AutoBuild({
       </div>
       {problem && <p className="hint-text">{problem}</p>}
       {running && (
-        <p className="hint-text" role="status">
-          Building… {progress} of up to {DEFAULT_OPTIMIZE.maxEvaluations} tried
-          {r ? <> — so far POI {pct(r.meanPoi)} on average, worst {pct(r.worstPoi)}</> : null}
-        </p>
+        <div className="planner-auto-live">
+          <p className="hint-text" role="status">
+            Building… {progress} of up to {DEFAULT_OPTIMIZE.maxEvaluations} tried
+            {r ? <> — the best so far: POI {pct(r.meanPoi)} on average, worst {pct(r.worstPoi)}, cycle {ms(r.cycleMs)}</> : null}
+          </p>
+          {r && (
+            <>
+              <SearchTrail trail={r.trail} capacity={DEFAULT_OPTIMIZE.maxEvaluations} nowMean={before?.mean ?? null} />
+              <CycleStrip dwells={r.dwells} bandwidth={bandwidth} />
+            </>
+          )}
+        </div>
       )}
       {r && !running && (
         <div className="planner-auto-result">
@@ -1017,6 +1028,10 @@ function AutoBuild({
                   for fewer pulses.
                 </p>
               )}
+              <h4 className="planner-auto-head">How the search went</h4>
+              <SearchTrail trail={r.trail} capacity={r.trail.length} nowMean={before?.mean ?? null} />
+              <h4 className="planner-auto-head">The cycle it built</h4>
+              <CycleStrip dwells={r.dwells} bandwidth={bandwidth} />
               <DwellChart
                 dwells={r.dwells}
                 bandwidthMhz={bandwidth}
@@ -1097,8 +1112,13 @@ function AutoBuild({
                           </td>
                           <td>{p.mode.emitterName}</td>
                           <td className="num">
-                            {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
-                            <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+                            <span className="auto-poi-cell">
+                              <PoiNowBuilt now={was?.pConfirm ?? null} built={p.pConfirm} />
+                              <span>
+                                {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
+                                <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+                              </span>
+                            </span>
                           </td>
                           <td className="num">
                             {was && <span className="hint-text">{typ(was.medianTrackMs)} → </span>}
