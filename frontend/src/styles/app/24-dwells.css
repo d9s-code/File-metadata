@@ -412,3 +412,44 @@ button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0
 .planner-auto-raised { margin: 0; padding-left: 1.2rem; }
 .planner-auto-table { width: auto; }
 .planner-auto-head { margin: 0.4rem 0 0; }
+
+/* The automatic build drawn: the search as it goes, the cycle it built, each Mode's POI now and built. */
+.planner-auto-live { display: flex; flex-direction: column; gap: 0.5rem; }
+.planner-auto-live > p { margin: 0; }
+.auto-trail { margin: 0; max-width: 46rem; }
+.auto-trail-plot { width: 100%; height: auto; display: block; }
+.auto-grid { stroke: var(--viz-grid); stroke-width: 1; }
+.auto-axis { fill: var(--viz-ink-muted); font-size: 11px; }
+.auto-try { fill: var(--viz-axis); }
+.auto-nudge { fill: none; stroke: var(--series-2); stroke-width: 1.4; }
+.auto-best { fill: none; stroke: var(--series-1); stroke-width: 2.2; }
+.auto-now { fill: none; stroke: var(--viz-ink-muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.auto-now-label { fill: var(--viz-ink-muted); font-size: 11px; }
+.auto-legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; align-items: center; margin-top: 0.2rem; }
+.auto-legend svg { vertical-align: middle; overflow: visible; }
+.auto-strip-wrap { max-width: 60rem; }
+.auto-strip { display: flex; height: 34px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+.auto-strip-dwell { position: relative; flex-basis: 0; min-width: 2px; display: flex; align-items: center; overflow: hidden; transition: flex-grow 0.25s ease; opacity: 0.85; border-right: 1px solid var(--card-bg); }
+.auto-strip-dwell:last-child { border-right: none; }
+.auto-strip-label { position: relative; z-index: 1; padding: 0 0.35rem; font-size: max(0.75rem, 11px); font-weight: 600; color: #fff; white-space: nowrap; text-shadow: 0 0 2px rgba(0, 0, 0, 0.5); }
+.auto-strip-collects { position: absolute; inset: 0; background-image: linear-gradient(to right, transparent calc(100% - 1px), rgba(255, 255, 255, 0.55) calc(100% - 1px)); pointer-events: none; }
+.auto-strip-axis { display: flex; justify-content: space-between; gap: 0.5rem; font-size: max(0.8rem, 11px); }
+.auto-poi-cell { display: inline-flex; align-items: center; gap: 0.5rem; justify-content: flex-end; }
+.auto-poi { display: inline-flex; flex-direction: column; gap: 2px; width: 5.5rem; }
+.auto-poi .pb-bar { height: 6px; }
+.auto-poi-now-fill { background: var(--viz-axis); }
+.auto-poi-cell > span:last-child { min-width: 6.5rem; text-align: right; }
+/* Many Modes: the dwells say which Emitters they reach (by count), the Modes come a line per Emitter. */
+.auto-reach { display: flex; flex-direction: column; gap: 0.1rem; }
+.auto-avg { display: block; font-size: max(0.75rem, 11px); }
+.auto-issues { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+.auto-emitter-row > td { background: var(--hover-bg); }
+.auto-mode-row > td:first-child { padding-left: 2rem; }
+.auto-modes .pb-row-toggle { white-space: normal; text-align: left; }
+.auto-nowbuilt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; margin-top: 0.4rem; }
+.auto-nowbuilt-head .planner-auto-head { margin: 0; }
+/* An Emitter's radar scan against our dwell cycle, at the top of the Emitter. */
+.pb-emitter-scan { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.pb-emitter-scan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; }
+.pb-emitter-scan-head .link-button { font-weight: 600; }
+.pb-emitter-scan-head select { max-width: 22rem; }

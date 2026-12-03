@@ -88,6 +88,10 @@ describe("the optimizer", () => {
     const start = optimizeDwells(scanning, 10, S, { maxEvaluations: 1 });
     expect(r.meanPoi).toBeGreaterThanOrEqual(start.meanPoi);
     expect(r.evaluations).toBeLessThanOrEqual(150);
+    // Every cycle tried is on the trail, the best among them the one returned.
+    expect(r.trail).toHaveLength(r.evaluations);
+    expect(Math.max(...r.trail.map((a) => a.value))).toBeCloseTo(objective(r.plans, S), 9);
+    expect(r.trail.some((a) => a.nudge)).toBe(true);
   });
 
   it("gets out of step with the scans where single changes can't", () => {
