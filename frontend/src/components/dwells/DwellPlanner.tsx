@@ -839,6 +839,9 @@ function PlannerBoard({
   );
 }
 
+/** Where the preview's Now → built keeps its view (by Emitter or by Mode), per browser. */
+const NOW_BUILT_VIEW_KEY = "auto-build-now-built-view";
+
 /** The Modes a dwell reaches, by Emitter: "X-band search · 120 Modes" — the first few Emitters, the rest counted (all on hover). */
 function reachText(plans: ModePlan[]): { shown: { name: string; modes: number }[]; more: number; all: string } {
   const by = new Map<string, { name: string; modes: number }>();
@@ -940,9 +943,109 @@ function ModesNowBuilt({ plans, before, settings }: { plans: ModePlan[]; before:
   // Few Modes: all open. Many: folded, a line per Emitter.
   const [open, setOpen] = useState<Set<string>>(() => new Set(plans.length <= 20 ? groups.map((g) => g.id) : []));
   const [shown, setShown] = useState<Map<string, number>>(new Map());
+  const [view, setViewState] = useState<"emitter" | "mode">(() => {
+    try {
+      return localStorage.getItem(NOW_BUILT_VIEW_KEY) === "mode" ? "mode" : "emitter";
+    } catch {
+      return "emitter";
+    }
+  });
+  const setView = (v: "emitter" | "mode") => {
+    setViewState(v);
+    try {
+      localStorage.setItem(NOW_BUILT_VIEW_KEY, v);
+    } catch {
+      // Not kept: by Emitter next time.
+    }
+  };
+  const [modesShown, setModesShown] = useState(PAGE);
+  const byMode = useMemo(
+    () => [...plans].sort((a, b) => a.pConfirm - b.pConfirm || a.mode.emitterName.localeCompare(b.mode.emitterName) || a.mode.modeName.localeCompare(b.mode.modeName, undefined, { numeric: true })),
+    [plans],
+  );
   const typ = (v: number) => (Number.isFinite(v) ? ms(v) : "never");
   const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+  const poiCell = (p: ModePlan) => {
+    const was = before?.get(p.mode.key);
+    return (
+      <>
+        <td className="num">
+          <span className="auto-poi-cell">
+            <PoiNowBuilt now={was?.pConfirm ?? null} built={p.pConfirm} />
+            <span>
+              {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
+              <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+            </span>
+          </span>
+        </td>
+        <td className="num">
+          {was && <span className="hint-text">{typ(was.medianTrackMs)} → </span>}
+          {typ(p.medianTrackMs)}
+        </td>
+        <td>
+          <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
+        </td>
+      </>
+    );
+  };
+  const head = (
+    <div className="auto-nowbuilt-head">
+      <h4 className="planner-auto-head">Now → built</h4>
+      <span className="theme-toggle" role="group" aria-label="Show it">
+        <button type="button" className={view === "emitter" ? "active" : ""} aria-pressed={view === "emitter"} title="A line per Emitter: its worst Mode, the average, its problems" onClick={() => setView("emitter")}>
+          By Emitter
+        </button>
+        <button type="button" className={view === "mode" ? "active" : ""} aria-pressed={view === "mode"} title="Every Mode, worst first" onClick={() => setView("mode")}>
+          By Mode
+        </button>
+      </span>
+      <span className="hint-text">
+        {groups.length} Emitter{groups.length === 1 ? "" : "s"} · {plans.length} Mode{plans.length === 1 ? "" : "s"}
+      </span>
+    </div>
+  );
+  if (view === "mode")
+    return (
+      <>
+        {head}
+        <div className="pb-mode-table-wrap">
+          <table className="data-table planner-auto-table auto-modes">
+            <thead>
+              <tr>
+                <th>Mode</th>
+                <th>Emitter</th>
+                <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}: now → built`}>
+                  POI
+                </th>
+                <th className="num" title="Half the starting moments get a track by then: now → built">
+                  Typically
+                </th>
+                <th>Built</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byMode.slice(0, modesShown).map((p) => (
+                <tr key={p.mode.key}>
+                  <td>
+                    <strong>{p.mode.modeName}</strong>
+                  </td>
+                  <td>{p.mode.emitterName}</td>
+                  {poiCell(p)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {byMode.length > modesShown && (
+          <button type="button" className="button secondary small pb-more" onClick={() => setModesShown(modesShown + PAGE)}>
+            Show {Math.min(PAGE, byMode.length - modesShown)} more ({byMode.length - modesShown} left, worst first)
+          </button>
+        )}
+      </>
+    );
   return (
+    <>
+    {head}
     <div className="pb-mode-table-wrap">
       <table className="data-table planner-auto-table auto-modes">
         <thead>
@@ -1018,30 +1121,12 @@ function ModesNowBuilt({ plans, before, settings }: { plans: ModePlan[]; before:
                 </td>
               </tr>
               {isOpen &&
-                g.plans.slice(0, n).map((p) => {
-                  const was = before?.get(p.mode.key);
-                  return (
-                    <tr key={p.mode.key} className="auto-mode-row">
-                      <td>{p.mode.modeName}</td>
-                      <td className="num">
-                        <span className="auto-poi-cell">
-                          <PoiNowBuilt now={was?.pConfirm ?? null} built={p.pConfirm} />
-                          <span>
-                            {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
-                            <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
-                          </span>
-                        </span>
-                      </td>
-                      <td className="num">
-                        {was && <span className="hint-text">{typ(was.medianTrackMs)} → </span>}
-                        {typ(p.medianTrackMs)}
-                      </td>
-                      <td>
-                        <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
-                      </td>
-                    </tr>
-                  );
-                })}
+                g.plans.slice(0, n).map((p) => (
+                  <tr key={p.mode.key} className="auto-mode-row">
+                    <td>{p.mode.modeName}</td>
+                    {poiCell(p)}
+                  </tr>
+                ))}
               {isOpen && g.plans.length > n && (
                 <tr className="auto-mode-row">
                   <td colSpan={4}>
@@ -1056,6 +1141,7 @@ function ModesNowBuilt({ plans, before, settings }: { plans: ModePlan[]; before:
         })}
       </table>
     </div>
+    </>
   );
 }
 
@@ -1260,7 +1346,6 @@ function AutoBuild({
                 overlayTitle="The Emitters it's built for" height={Math.min(420, 140 + r.dwells.length * 28)} />
               <h4 className="planner-auto-head">The dwells, and why</h4>
               <DwellsWhy r={r} base={result!.base} fill={result!.fill} bandwidth={bandwidth} settings={settings} />
-              <h4 className="planner-auto-head">The Modes: now → built</h4>
               <ModesNowBuilt plans={r.plans} before={before?.byKey ?? null} settings={settings} />
               {canEdit && (
                 <div className="planner-actions">

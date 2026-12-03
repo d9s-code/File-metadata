@@ -530,6 +530,10 @@ test("Dwell planner: builds the dwells for the Emitters chosen — a preview fir
   await expect(box).toContainText("collect 2 × 50 ms: Stagger 30 has a 45 ms frame");
   // Each Mode, now → built.
   await expect(box.getByRole("cell", { name: "Search 1", exact: true }).last()).toBeVisible();
+  // …or every Mode, worst first, with its Emitter.
+  await box.getByRole("button", { name: "By Mode" }).click();
+  await expect(box.getByRole("row", { name: new RegExp(`Search 1 ${name}`) })).toBeVisible();
+  await box.getByRole("button", { name: "By Emitter" }).click();
   // Nothing changed yet.
   await expect(page.getByLabel("Dwell 1 frequency (MHz)")).toHaveValue("5600");
   await planner.getByRole("button", { name: "Use these dwells" }).click();
