@@ -42,11 +42,13 @@ export interface OptimizeOptions {
   maxEvaluations: number;
   /** The longest a dwell may be, ms. */
   maxDwellMs: number;
+  /** The longest it searches, ms from its start (many Modes make each cycle slow to work out). */
+  maxMs: number;
   /** Times the best cycle found is nudged (a few dwells at once) and climbed from again (default: until the budget's spent). */
   kicks: number;
 }
 
-export const DEFAULT_OPTIMIZE: OptimizeOptions = { baseCollectMs: 50, frameFill: 2, maxEvaluations: 600, maxDwellMs: 2000, kicks: Infinity };
+export const DEFAULT_OPTIMIZE: OptimizeOptions = { baseCollectMs: 50, frameFill: 2, maxEvaluations: 600, maxDwellMs: 2000, maxMs: 20_000, kicks: Infinity };
 
 /** A band the strategy will dwell on: its frequency, its collect, and the least time it needs. */
 export interface BandPlan {
@@ -193,6 +195,7 @@ export function* optimizeSteps(modes: PlannerMode[], bw: number, s: PlannerSetti
   const o = { ...DEFAULT_OPTIMIZE, ...options };
   const bands = bandPlans(modes, bw, s, o);
   let evaluations = 0;
+  const startedAt = performance.now();
   const trail: Attempt[] = [];
   let nudging = false;
   const evaluate = (slots: Slot[]) => {
@@ -245,7 +248,7 @@ export function* optimizeSteps(modes: PlannerMode[], bw: number, s: PlannerSetti
     const key = keyOf(slots);
     const known = seen.get(key);
     if (known) return known;
-    if (evaluations >= o.maxEvaluations) return null;
+    if (evaluations >= o.maxEvaluations || performance.now() - startedAt > o.maxMs) return null;
     const p = evaluate(slots);
     seen.set(key, p);
     return p;

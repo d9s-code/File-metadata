@@ -193,6 +193,8 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
 }
 
 const PAGE = 25;
+/** The Modes an opened Emitter draws to start with (across its problems, worst first); more a page at a time. */
+const EMITTER_FIRST = 10;
 /** The time allowed's steps, s: up to 5 minutes. */
 const HORIZONS = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300];
 /** "10 s", "1 min", "1.5 min". */
@@ -486,16 +488,16 @@ function ModeSteps({
   settings,
   bandwidth,
   cycle,
-  onTry,
+  onExplain,
 }: {
   p: ModePlan;
   usable: PlannerDwell[];
   settings: PlannerSettings;
   bandwidth: number;
   cycle: number;
-  onTry?: (dwells: PlannerDwell[], what: string) => void;
+  /** Opens what it means and how to raise it — on its Emitter — for this Mode. */
+  onExplain?: (p: ModePlan) => void;
 }) {
-  const [anim, setAnim] = useState(false);
   const heard = p.coverage === 0 ? "bad" : p.coverage < 1 - 1e-9 ? "warn" : "good";
   const longEnough = p.coverage === 0 ? "none" : p.issue === "too_short" ? "bad" : "good";
   const often =
@@ -576,23 +578,76 @@ function ModeSteps({
       <div className="pb-todo">
         <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
         <span className="planner-advice">{advice(p, usable, settings, cycle, bandwidth)}</span>
-        {p.coverage > 0 && (
+        {p.coverage > 0 && onExplain && (
           <button
             type="button"
             className="link-button pb-anim-toggle"
-            aria-expanded={anim}
-            aria-label={`${anim ? "Hide" : "Show"} ${p.mode.modeName}'s POI explained`}
-            onClick={() => setAnim((x) => !x)}
+            aria-label={`Show ${p.mode.modeName}'s POI explained`}
+            title="Opens at the top of its Emitter: what its POI means, how to raise it, and its scan against our cycle"
+            onClick={() => onExplain(p)}
           >
-            {anim ? "▾" : "▸"} What it means, how to raise it
+            ↑ What it means, how to raise it
           </button>
         )}
       </div>
-      {anim && (
+    </div>
+  );
+}
+
+/** What an Emitter's POI means, how to raise it, and its radar scan against our dwell cycle — once for the Emitter, for
+ * one of its Modes at a time (its worst to start with; "What it means" under a Mode picks that one). */
+function EmitterExplain({
+  id,
+  plans,
+  usable,
+  bandwidth,
+  settings,
+  cycle,
+  onTry,
+  state,
+  setState,
+}: {
+  id: string;
+  plans: ModePlan[];
+  usable: PlannerDwell[];
+  bandwidth: number;
+  settings: PlannerSettings;
+  cycle: number;
+  onTry?: (dwells: PlannerDwell[], what: string) => void;
+  state: { open: boolean; key: string | null };
+  setState: (x: { open: boolean; key: string | null }) => void;
+}) {
+  // Only Modes some dwell reaches have anything to explain; worst first (plans come that way).
+  const drawable = plans.filter((p) => p.coverage > 0);
+  if (!drawable.length || !usable.length) return null;
+  const p = drawable.find((x) => x.mode.key === state.key) ?? drawable[0];
+  return (
+    <div className="pb-emitter-scan" id={`pb-explain-${id}`}>
+      <div className="pb-emitter-scan-head">
+        <button type="button" className="link-button" aria-expanded={state.open} onClick={() => setState({ open: !state.open, key: p.mode.key })}>
+          {state.open ? "▾" : "▸"} What it means, how to raise it, its scan against our cycle
+        </button>
+        {drawable.length > 1 ? (
+          <label className="planner-setting">
+            for Mode
+            <select value={p.mode.key} onChange={(e) => setState({ open: true, key: e.target.value })} aria-label="The Mode explained">
+              {drawable.map((x, k) => (
+                <option key={x.mode.key} value={x.mode.key}>
+                  {x.mode.modeName} — POI {pct(x.pConfirm)}
+                  {k === 0 ? " (worst)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span className="hint-text">for {p.mode.modeName}</span>
+        )}
+      </div>
+      {state.open && (
         <div className="pb-anim">
           <PoiExplain p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
           <h4 className="poi-anim-head">Its scan against our cycle</h4>
-          <ScanAnimation plan={p} dwells={usable} bw={bandwidth} settings={settings} />
+          <ScanAnimation key={p.mode.key} plan={p} dwells={usable} bw={bandwidth} settings={settings} />
         </div>
       )}
     </div>
@@ -606,14 +661,14 @@ function ModeRow({
   settings,
   bandwidth,
   cycle,
-  onTry,
+  onExplain,
 }: {
   p: ModePlan;
   usable: PlannerDwell[];
   settings: PlannerSettings;
   bandwidth: number;
   cycle: number;
-  onTry?: (dwells: PlannerDwell[], what: string) => void;
+  onExplain?: (p: ModePlan) => void;
 }) {
   const [open, setOpen] = useState(false);
   const todo = advice(p, usable, settings, cycle, bandwidth);
@@ -651,7 +706,7 @@ function ModeRow({
       {open && (
         <tr className="pb-row-detail">
           <td colSpan={6}>
-            <ModeSteps p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
+            <ModeSteps p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onExplain={onExplain} />
           </td>
         </tr>
       )}
@@ -684,6 +739,12 @@ function PlannerBoard({
   allOpen: boolean;
 }) {
   const [shownCount, setShownCount] = useState<Map<string, number>>(new Map());
+  // Each Emitter's "what it means, how to raise it": open or not, and for which of its Modes.
+  const [explain, setExplain] = useState<Map<string, { open: boolean; key: string | null }>>(new Map());
+  const explainMode = (p: ModePlan) => {
+    setExplain((m) => new Map(m).set(p.mode.emitterId, { open: true, key: p.mode.key }));
+    requestAnimationFrame(() => document.getElementById(`pb-explain-${p.mode.emitterId}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
   const [openedIssues, setOpenedIssues] = useState<Set<string>>(new Set());
   const [foldedIssues, setFoldedIssues] = useState<Set<string>>(new Set());
   const groups = useMemo(() => {
@@ -755,14 +816,27 @@ function PlannerBoard({
             </button>
             {isOpen && (
               <div className="pb-modes">
+                <EmitterExplain
+                  id={g.id}
+                  plans={g.plans}
+                  usable={usable}
+                  bandwidth={bandwidth}
+                  settings={settings}
+                  cycle={cycle}
+                  onTry={onTry}
+                  state={explain.get(g.id) ?? { open: false, key: null }}
+                  setState={(x) => setExplain((m) => new Map(m).set(g.id, x))}
+                />
                 {(Object.keys(ISSUE) as Issue[])
                   .filter((k) => counts.get(k))
-                  .map((k, gi) => {
+                  .map((k, gi, kinds) => {
                     const key = `${g.id}:${k}`;
                     const items = g.plans.filter((p) => p.issue === k);
                     // Very many Modes: only the worst kind open to start with. Otherwise all of them.
                     const folded = foldedIssues.has(key) || (gi > 0 && g.plans.length > 4 * PAGE && !openedIssues.has(key));
-                    const n = shownCount.get(key) ?? PAGE;
+                    // At most EMITTER_FIRST Modes drawn to start with, across its problems (worst first): a page of hundreds is slow.
+                    const before = kinds.slice(0, gi).reduce((t, kk) => t + Math.min(g.plans.filter((p) => p.issue === kk).length, shownCount.get(`${g.id}:${kk}`) ?? EMITTER_FIRST), 0);
+                    const n = shownCount.get(key) ?? Math.max(0, EMITTER_FIRST - before);
                     return (
                       <div key={k} className="pb-issue-group">
                         <button
@@ -815,14 +889,14 @@ function PlannerBoard({
                                 </thead>
                                 <tbody>
                                   {items.slice(0, n).map((p) => (
-                                    <ModeRow key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
+                                    <ModeRow key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onExplain={explainMode} />
                                   ))}
                                 </tbody>
                               </table>
                             </div>
                             {items.length > n && (
                               <button type="button" className="button secondary small pb-more" onClick={() => setShownCount((m) => new Map(m).set(key, n + PAGE))}>
-                                Show {Math.min(PAGE, items.length - n)} more ({items.length - n} left, worst first)
+                                Show {Math.min(PAGE, items.length - n)} {n ? "more " : ""}({items.length - n} {n ? "left" : "here"}, worst first)
                               </button>
                             )}
                           </>
@@ -1297,7 +1371,7 @@ function AutoBuild({
       {running && (
         <div className="planner-auto-live">
           <p className="hint-text" role="status">
-            Building… {progress} of up to {DEFAULT_OPTIMIZE.maxEvaluations} tried
+            Building… {progress} of up to {DEFAULT_OPTIMIZE.maxEvaluations} tried (at most {DEFAULT_OPTIMIZE.maxMs / 1000} s)
             {r ? <> — the best so far: POI {pct(r.meanPoi)} on average, worst {pct(r.worstPoi)}, cycle {ms(r.cycleMs)}</> : null}
           </p>
           {r && (
@@ -1325,7 +1399,7 @@ function AutoBuild({
                 <strong className={`pb-pct ${tone(r.worstPoi)}`}>{pct(r.worstPoi)}</strong>
                 <span className="hint-text">
                   {" "}
-                  (now → built, in {durText(settings.horizonS)}; {r.evaluations} tried{result!.done ? "" : ", stopped before nothing more helped"})
+                  (now → built, in {durText(settings.horizonS)}; {r.evaluations} tried{result!.done ? "" : `, stopped at its limit (${DEFAULT_OPTIMIZE.maxEvaluations} cycles or ${DEFAULT_OPTIMIZE.maxMs / 1000} s) — more might still help`})
                 </span>
               </p>
               {low.some((p) => p.issue === "illumination_too_short") && (

@@ -476,6 +476,7 @@ test("Dwell planner: finds the cycle in step with a scan, one click breaks it; d
   await expect(row).toContainText("1 synchronism");
   // Opened: the four steps — step ③ says it's in step with the scan.
   await row.getByRole("button", { name: new RegExp(name) }).click();
+  await row.getByRole("button", { name: "Show Search 1's steps" }).click();
   await expect(row.getByRole("group", { name: "Mode Search 1" })).toContainText("in step");
   await planner.getByRole("button", { name: "Break the synchronism" }).click();
   await expect(planner.locator(".planner-message")).toContainText("check the dwells above, then save");
@@ -575,6 +576,7 @@ test("MDF test with a Dwell Strategy: logged with it, listed on the Strategy; th
   await page.goto(`/dwells/strategies/${st.id}`);
   const em = page.getByRole("region", { name: "Planner" }).getByRole("listitem", { name: `Emitter E2E MFR ${n}` });
   await em.getByRole("button", { name: new RegExp(`E2E MFR ${n}`) }).click();
+  await em.getByRole("button", { name: "Show Horizon's steps" }).click();
   const row = em.getByRole("group", { name: "Mode Horizon" });
   await expect(row).toContainText("Horizon box 1–2 s");
   await expect(row).toContainText("its Emitter's");
@@ -1118,21 +1120,27 @@ test("Pulse groups and timelines: a Mode in groups drawn, an operational mode's 
   await page.goto(`/dwells/strategies/${st.id}`);
   const planner = page.getByRole("region", { name: "Planner" });
   await planner.locator(".pb-head").first().click();
+  const emitter = planner.locator(".pb-emitter").first();
+  await emitter.getByRole("button", { name: "Show PRF A's steps" }).click();
   const row = planner.getByRole("group", { name: "Mode PRF A" });
   await expect(row).toContainText("in TRACK's timeline");
-  // What its POI means, how to raise it, and its scan against our cycle, played: both dials, the timeline, the 72 starting moments round the dial.
+  // What its POI means, how to raise it, and its scan against our cycle — opened from the Mode, drawn on its Emitter, played:
+  // both dials, the timeline, the 72 starting moments round the dial.
   await row.getByRole("button", { name: "Show PRF A's POI explained" }).click();
-  await expect(row).toContainText("In plain words");
-  await expect(row.locator(".poi-words")).toContainText(/POI \d+%/);
+  const scan = emitter.locator(".pb-emitter-scan");
+  await expect(scan).toContainText("In plain words");
+  await expect(scan.locator(".poi-words")).toContainText(/POI \d+%/);
+  await expect(scan.locator(".poi-words")).toContainText("PRF A");
   await expect(page.getByRole("img", { name: "PRF A against the dwell cycle over time" })).toBeVisible();
-  await expect(row.getByRole("img", { name: /Our dwell cycle going round/ })).toBeVisible();
-  await expect(row.locator(".scan-tick")).toHaveCount(72);
+  await expect(scan.getByRole("img", { name: /Our dwell cycle going round/ })).toBeVisible();
+  await expect(scan.locator(".scan-tick")).toHaveCount(72);
   // The probability of intercept over time, up to the playhead, and its value in the time allowed.
-  await expect(row.getByRole("img", { name: /^Probability of intercept over time: .* by 10 s$/ })).toBeVisible();
-  await expect(row.locator(".scan-live")).toContainText("POI");
-  await row.getByRole("button", { name: /Pause|Play/ }).click();
-  await row.getByRole("slider", { name: "Play position" }).fill("0");
-  await expect(row.locator(".scan-live")).toContainText("Intercepts");
+  await expect(scan.getByRole("img", { name: /^Probability of intercept over time: .* by 10 s$/ })).toBeVisible();
+  await expect(scan.locator(".scan-live")).toContainText("POI");
+  await scan.getByRole("button", { name: /Pause|Play/ }).click();
+  await scan.getByRole("slider", { name: "Play position" }).fill("0");
+  await expect(scan.locator(".scan-live")).toContainText("Intercepts");
+  await emitter.getByRole("button", { name: "Show PRF B's steps" }).click();
   await expect(planner.getByRole("group", { name: "Mode PRF B" })).toContainText("in pulse groups");
   await removeEmitter(page, e.id);
 });

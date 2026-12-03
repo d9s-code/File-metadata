@@ -448,3 +448,8 @@ button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0
 .auto-modes .pb-row-toggle { white-space: normal; text-align: left; }
 .auto-nowbuilt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; margin-top: 0.4rem; }
 .auto-nowbuilt-head .planner-auto-head { margin: 0; }
+/* An Emitter's radar scan against our dwell cycle, at the top of the Emitter. */
+.pb-emitter-scan { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.pb-emitter-scan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; }
+.pb-emitter-scan-head .link-button { font-weight: 600; }
+.pb-emitter-scan-head select { max-width: 22rem; }
