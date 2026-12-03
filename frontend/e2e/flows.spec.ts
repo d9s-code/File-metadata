@@ -655,6 +655,7 @@ test("Scans: one added with its pattern, worked out and drawn; an operational mo
   const em = page.getByRole("region", { name: "Planner" }).getByRole("listitem", { name: `Emitter ${name}` });
   await em.getByRole("button", { name: new RegExp(name) }).click();
   // Step ③: its beam on us 50 ms each scan, from its scan.
+  await em.getByRole("button", { name: "Show Search 1's steps" }).click();
   const row = em.getByRole("group", { name: "Mode Search 1" });
   await expect(row).toContainText("its beam is on us 50 ms");
   await expect(row).toContainText("Surveillance");
