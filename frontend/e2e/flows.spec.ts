@@ -519,7 +519,7 @@ test("Dwell planner: builds the dwells for the Emitters chosen — a preview fir
 
   await page.goto(`/dwells/strategies/${st.id}`);
   const planner = page.getByRole("region", { name: "Planner" });
-  await planner.getByText("Build the dwells automatically for chosen Emitters").click();
+  await planner.getByRole("tab", { name: "Build automatically" }).click();
   await expect(planner.getByRole("checkbox", { name: new RegExp(name) })).toBeChecked();
   await planner.getByRole("button", { name: "Build the dwells" }).click();
   const box = planner.locator(".planner-auto-result");
@@ -1447,4 +1447,61 @@ test("Planner by Emitter: one with many Modes opens to its result in plain words
   await planner.getByLabel("Find an Emitter or Mode").fill("Many 1");
   await expect(em).toContainText("of its 30 Modes match");
   await removeEmitter(page, e.id);
+});
+
+test("Planner priorities: set for the strategy, the legend says what each needs, saved on the strategy; the Emitters by priority; where the cycle goes by band", async ({ page }) => {
+  const n = Date.now();
+  const make = async (name: string, prio: number | null, rf: number) => {
+    const e = await api<{ id: string }>(page, "POST", "/emitters", { name });
+    const g = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/ew-groups`, { name: "G", threat_priority: prio, scan_min: 2, scan_max: 2 });
+    const s = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/sources`, { name: "S", source_date: "2026-01-01" });
+    await api(page, "POST", `/ew-groups/${g.id}/modes`, { source_id: s.id, name: `${name} M`, pri_type: "fixed", line: { ...FIXED_LINE, rf_min_mhz: rf, rf_max_mhz: rf } });
+    const v = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/versions`, { change_summary: "v1" });
+    return { ...e, v };
+  };
+  const hi = await make(`E2E Prio Hi ${n}`, 30, 9400);
+  const lo = await make(`E2E Prio Lo ${n}`, 70, 3000);
+  const p = await api<{ id: string }>(page, "POST", "/platforms", { name: `E2E Prio Platform ${n}` });
+  for (const e of [hi, lo]) await api(page, "POST", `/platforms/${p.id}/links`, { emitter_id: e.id, emitter_version_id: e.v.id });
+  const st = await api<{ id: string }>(page, "POST", "/dwell-strategies", { name: `E2E Prio ${n}`, platform_ids: [p.id] });
+  await api(page, "PATCH", `/dwell-strategies/${st.id}`, {
+    bandwidth_mhz: 200,
+    dwells: [
+      { freq_mhz: 3000, dwell_time_ms: 400, collect_time_ms: 50 },
+      { freq_mhz: 9400, dwell_time_ms: 50, collect_time_ms: 50 },
+    ],
+    save_version: true,
+  });
+  await page.goto(`/dwells/strategies/${st.id}`);
+  const planner = page.getByRole("region", { name: "Planner" });
+  await planner.getByRole("tab", { name: /Priorities/ }).click();
+  // All equal to start with: one row, the planner's own time allowed.
+  await expect(planner.getByRole("region", { name: "What each priority needs" })).toContainText("All");
+  await planner.getByLabel(/Set for this strategy/).check();
+  // The legend: the priority each row covers, a track within, the POI needed.
+  const legend = planner.getByRole("region", { name: "What each priority needs" });
+  await expect(legend).toContainText("80–100");
+  await expect(legend).toContainText("10–29");
+  // The higher library priority is the other one's; set this one above it, here.
+  await planner.getByLabel(`E2E Prio Hi ${n}'s priority here`).fill("95");
+  await planner.getByRole("button", { name: "Save priorities" }).click();
+  await expect(planner).toContainText("Priorities saved.");
+  const saved = await api<{ priorities: { by: string; manual: Record<string, number> } }>(page, "GET", `/dwell-strategies/${st.id}`);
+  expect(saved.priorities.by).toBe("manual");
+  expect(saved.priorities.manual[hi.id]).toBe(95);
+  // Kept: after a reload too, and the summary says how it's judged.
+  await page.reload();
+  await expect(planner).toContainText("Prioritised by set for this strategy");
+  // The Emitters: highest priority first, each with its priority.
+  await planner.getByRole("tab", { name: /Emitters/ }).click();
+  const first = planner.getByRole("listitem").first();
+  await expect(first).toContainText(`E2E Prio Hi ${n}`);
+  await expect(first.locator(".pb-prio")).toHaveText("95");
+  // Where the cycle goes: each band's share and the highest priority it serves.
+  await planner.getByRole("tab", { name: /Bands/ }).click();
+  const bands = planner.locator(".planner-bands-table");
+  await expect(bands.locator("tbody tr").first()).toContainText("9300–9500 MHz");
+  await expect(bands.locator("tbody tr").first()).toContainText("95");
+  await expect(bands).toContainText("89%");
+  for (const e of [hi, lo]) await removeEmitter(page, e.id);
 });

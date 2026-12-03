@@ -31,6 +31,9 @@ class DwellStrategy(UUIDPkMixin, TimestampMixin, Base):
     split_mode: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # The band drawn around each dwell in its chart; none: the app-wide default.
     bandwidth_mhz: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # How the planner prioritises the Emitters and what each priority requires (StrategyPriorities);
+    # none: all equal. Like the band width, app-only: not in the Strategy's versions or its dwell files.
+    priorities: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

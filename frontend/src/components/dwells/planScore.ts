@@ -4,34 +4,47 @@ import { plan, type ModePlan, type PlannerDwell, type PlannerMode, type PlannerS
 export interface PlanScore {
   /** Modes. */
   n: number;
-  /** Modes tracked in time from 90% of starting moments or more. */
+  /** Modes that meet what they must (their priority's requirement; all equal: 90% within the time allowed). */
   good: number;
   /** Their average POI. */
   mean: number;
   /** The worst Mode's POI. */
   worst: number;
+  /** Per priority, highest first: [priority, Modes meeting it, Modes]. All equal: one, priority 0. */
+  tiers: [number, number, number][];
 }
-
-/** The share at or above which a Mode counts as tracked in time. */
-export const GOOD = 0.9;
 
 export function scorePlans(plans: ModePlan[]): PlanScore {
   const n = plans.length;
-  if (!n) return { n: 0, good: 0, mean: 0, worst: 0 };
+  if (!n) return { n: 0, good: 0, mean: 0, worst: 0, tiers: [] };
   let good = 0;
   let sum = 0;
   let worst = 1;
+  const tiers = new Map<number, [number, number, number]>();
   for (const p of plans) {
-    if (p.pConfirm >= GOOD - 1e-9) good++;
+    const pr = p.mode.need?.priority ?? 0;
+    const t = tiers.get(pr) ?? [pr, 0, 0];
+    t[2]++;
+    if (p.met) {
+      good++;
+      t[1]++;
+    }
+    tiers.set(pr, t);
     sum += p.pConfirm;
     worst = Math.min(worst, p.pConfirm);
   }
-  return { n, good, mean: sum / n, worst };
+  return { n, good, mean: sum / n, worst, tiers: [...tiers.values()].sort((a, b) => b[0] - a[0]) };
 }
 
-/** Better: more Modes tracked in time, else a higher average, else a better worst. */
+/** Better: more of the highest priority meeting theirs — then the next priority, and so on (never trading a
+ * high-priority Mode for any number lower down) — then a higher average, then a better worst. */
 export function better(a: PlanScore, b: PlanScore): boolean {
-  if (a.good !== b.good) return a.good > b.good;
+  const prios = [...new Set([...a.tiers, ...b.tiers].map((t) => t[0]))].sort((x, y) => y - x);
+  for (const pr of prios) {
+    const am = a.tiers.find((t) => t[0] === pr)?.[1] ?? 0;
+    const bm = b.tiers.find((t) => t[0] === pr)?.[1] ?? 0;
+    if (am !== bm) return am > bm;
+  }
   if (Math.abs(a.mean - b.mean) > 0.002) return a.mean > b.mean;
   return a.worst > b.worst + 0.005;
 }
@@ -44,24 +57,24 @@ export function scoreSets(
   bw: number,
   settings: PlannerSettings,
 ): { result: Promise<PlanScore[]>; cancel: () => void } {
-  if (typeof Worker === "undefined") return { result: Promise.resolve(sets.map((s) => scorePlans(plan(modes, s, bw, settings)))), cancel: () => {} };
-  let w: Worker | null = null;
+  const here = () => ({ result: Promise.resolve(sets.map((s) => scorePlans(plan(modes, s, bw, settings)))), cancel: () => {} });
+  if (typeof Worker === "undefined") return here();
+  let w: Worker;
   try {
     w = new Worker(new URL("./planWorker.ts", import.meta.url), { type: "module" });
   } catch {
-    return { result: Promise.resolve(sets.map((s) => scorePlans(plan(modes, s, bw, settings)))), cancel: () => {} };
+    return here();
   }
-  const worker = w;
   const result = new Promise<PlanScore[]>((resolve, reject) => {
-    worker.onmessage = (e: MessageEvent<{ scores: PlanScore[] }>) => {
+    w.onmessage = (e: MessageEvent<{ scores: PlanScore[] }>) => {
       resolve(e.data.scores);
-      worker.terminate();
+      w.terminate();
     };
-    worker.onerror = (e) => {
+    w.onerror = (e) => {
       reject(e);
-      worker.terminate();
+      w.terminate();
     };
-    worker.postMessage({ kind: "score", id: 1, modes, sets, bw, settings });
+    w.postMessage({ kind: "score", id: 1, modes, sets, bw, settings });
   });
-  return { result, cancel: () => worker.terminate() };
+  return { result, cancel: () => w.terminate() };
 }

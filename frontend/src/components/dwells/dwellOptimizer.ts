@@ -176,12 +176,32 @@ function toDwells(slots: Slot[], bands: BandPlan[]): PlannerDwell[] {
 export function objective(plans: ModePlan[], s: PlannerSettings): number {
   const helpable = plans.filter((p) => p.issue !== "illumination_too_short");
   if (!helpable.length) return 0;
+  if (helpable.some((p) => p.mode.need)) return priorityObjective(helpable);
   const horizon = s.horizonS * 1000;
   const mean = helpable.reduce((n, p) => n + Math.sqrt(Math.max(0, p.pConfirm)), 0) / helpable.length;
   const worst = Math.min(...helpable.map((p) => p.pConfirm));
   // How soon a track comes, as a share of the time allowed (never: all of it).
   const soon = helpable.reduce((n, p) => n + Math.min(1, (Number.isFinite(p.medianTrackMs) ? p.medianTrackMs : horizon) / horizon), 0) / helpable.length;
   return mean + 0.25 * worst - 0.02 * soon;
+}
+
+/** With priorities: the most Modes of the highest priority meeting what they must, then the next priority, and so
+ * on — a Mode never traded for any number of lower ones (each priority weighs more than all below it put together) —
+ * and within a priority, how near each Mode is to what it needs. */
+function priorityObjective(plans: ModePlan[]): number {
+  const prios = [...new Set(plans.map((p) => p.mode.need?.priority ?? 0))].sort((a, b) => a - b);
+  // Each priority's weight: more than everything below it can add up to (each Mode at most 1.5).
+  let weight = 1;
+  let total = 0;
+  for (const pr of prios) {
+    const these = plans.filter((p) => (p.mode.need?.priority ?? 0) === pr);
+    const score = these.reduce((n, p) => n + (p.met ? 1 : 0) + 0.5 * Math.sqrt(Math.min(1, Math.max(0, p.pConfirm) / (p.mode.need?.poi ?? 0.9))), 0);
+    total += weight * score;
+    weight *= 1.5 * these.length + 1;
+    // Past what a number can hold: the lower priorities still order the search, the higher ones decide.
+    if (!Number.isFinite(weight)) break;
+  }
+  return total;
 }
 
 export interface OptimizeProgress {

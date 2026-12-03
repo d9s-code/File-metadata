@@ -515,3 +515,58 @@ button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0
 .pb-matching {
   margin: 0.5rem 0 0.3rem;
 }
+
+/* ===== The planner in tabs: Emitters · Bands · Priorities · Build automatically · Settings ===== */
+.planner-tabs { margin: 0.75rem 0 0.6rem; }
+.planner-tabpanel { min-height: 6rem; }
+.planner-judged { margin: 0.3rem 0 0; }
+.planner-judged .link-button { font-size: inherit; }
+.planner-settings-tab { display: grid; gap: 0.75rem; }
+.planner-settings-tab .planner-model h4 { margin: 0 0 0.3rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* An Emitter's priority, before its name; a Mode's need beside its POI. */
+.pb-prio {
+  display: inline-block;
+  min-width: 2.1em;
+  margin-right: 0.45rem;
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8em;
+  font-weight: 600;
+  text-align: center;
+  color: var(--text);
+}
+.pb-need { font-size: 0.78em; color: var(--muted); white-space: nowrap; }
+
+/* Priorities */
+.planner-priorities { display: grid; gap: 1rem; }
+.planner-priorities h4 { margin: 0 0 0.4rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.planner-prioritise-by { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.planner-prioritise-by legend { padding: 0; margin-bottom: 0.4rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.planner-by-option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-subtle, var(--border));
+  border-radius: 6px;
+  cursor: pointer;
+}
+.planner-by-option.on { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.planner-by-option > span { display: grid; gap: 0.15rem; }
+.planner-by-option .hint-text { font-size: 0.8rem; }
+@media (max-width: 900px) { .planner-prioritise-by { grid-template-columns: 1fr; } }
+.planner-legend-table, .planner-prio-table { width: auto; min-width: min(100%, 34rem); }
+.planner-num { width: 4.5rem; }
+.planner-legend-actions, .planner-prio-save { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.5rem; }
+.planner-prio-edit { display: inline-flex; gap: 0.4rem; align-items: center; }
+.planner-prio-search { margin-bottom: 0.5rem; max-width: 20rem; }
+
+/* Bands: where the cycle goes */
+.planner-bands-table { width: 100%; }
+.planner-share { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 14rem; }
+.planner-share-bar { flex: 0 0 8rem; height: 0.55rem; border-radius: 3px; background: var(--border-subtle, var(--border)); overflow: hidden; }
+.planner-share-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--primary); }
+.planner-band-miss td:first-child { box-shadow: inset 3px 0 0 var(--badge-red-fg, #c0392b); }

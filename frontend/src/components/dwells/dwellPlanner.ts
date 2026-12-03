@@ -83,9 +83,17 @@ export interface PlannerMode {
   rfBehaviour?: RfBehaviour | null;
   priority: number | null;
   confirmationQuantity: number | null;
+  /** What it must reach, from its priority (10–100) — a track within `horizonS` from `poi` of the moments it could
+   * start. None: all equal — the planner's time allowed, and 90%. */
+  need?: { priority: number; horizonS: number; poi: number; from: "library" | "manual" | "none" } | null;
   /** The same Mode in each other scan it can be in (it's in several operational
    * modes, or one with several scans): played too, and the worst counts. */
   otherScans?: PlannerMode[];
+}
+
+/** A Mode with what it must reach set — on it and on each other scan it can be in (null: all equal). */
+export function withNeed(m: PlannerMode, need: PlannerMode["need"]): PlannerMode {
+  return { ...m, need, otherScans: m.otherScans?.map((x) => ({ ...x, need })) };
 }
 
 export interface PlannerSettings {
@@ -163,7 +171,17 @@ export interface ModePlan {
   assumed: Assumption[];
   /** Over a scan range it doesn't know the true period of (its EW Group's): the average over the range, not its worst. */
   averaged: boolean;
+  /** It meets what it must: its POI (within its time allowed) is at least what's needed. */
+  met: boolean;
 }
+
+/** The POI a Mode needs to count as tracked in time: its requirement's, else 90%. */
+export const GOOD_POI = 0.9;
+export const poiNeeded = (m: PlannerMode) => m.need?.poi ?? GOOD_POI;
+/** Its time allowed, s: its requirement's, else the planner's. */
+export const horizonOf = (m: PlannerMode, s: PlannerSettings) => m.need?.horizonS ?? s.horizonS;
+/** The settings as they apply to one Mode: its own time allowed. */
+export const settingsFor = (m: PlannerMode, s: PlannerSettings): PlannerSettings => (m.need ? { ...s, horizonS: m.need.horizonS } : s);
 
 /** Data a Mode lacks that the planner filled in: the EW Group's scan range for its own scan, the default beamwidth,
  * the PRI (so a collect's worth of pulses), the confirmation quantity (1). */
@@ -534,7 +552,7 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   const coverage = reached.coverage ?? covered / total;
   const covering = [...new Set(segs.flatMap((g) => g.covering))].sort((a, b) => a - b);
   const q = Math.max(1, m.confirmationQuantity ?? 1);
-  const horizon = s.horizonS * 1000;
+  const horizon = horizonOf(m, s) * 1000;
   const averaged = groupScan(m) && !!m.scanS && m.scanS[1] - m.scanS[0] > EPS;
   const ps = periods(m.scanS, averaged);
   const set = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
@@ -642,7 +660,7 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
   else if (w.illumination != null && w.illumination + EPS < need) issue = "illumination_too_short";
   else if (w.lockedOut > 0.02 || (w.pConfirm < EPS && sos?.slideMs === 0)) issue = "synchronism";
   else if (coverage < 1 - EPS && !reached.spread) issue = "partly_covered";
-  else if (w.pConfirm < 0.9) issue = "slow";
+  else if (w.pConfirm < poiNeeded(m) - EPS) issue = "slow";
 
   return {
     mode: m,
@@ -674,6 +692,7 @@ function planOne(m: PlannerMode, dwells: PlannerDwell[], bw: number, s: PlannerS
     issue,
     assumed: assumptions(m, w.illumination != null && own == null),
     averaged,
+    met: w.pConfirm >= poiNeeded(m) - EPS,
   };
 }
 
@@ -749,7 +768,7 @@ export function modeTimeline(
   const looks = m.looks && m.looks.count > 1 ? m.looks : { count: 1, spacingMs: 0 };
   const onOffMs: [number, number] | null = m.onOffS && m.onOffS[0] > 0 && m.onOffS[1] > 0 ? [m.onOffS[0] * 1000, m.onOffS[1] * 1000] : null;
   const light: Lighting = { illumination, periodMs: T, looks, wobble: wobbleOf(s) };
-  const horizon = s.horizonS * 1000;
+  const horizon = horizonOf(m, s) * 1000;
   const longLimit = Math.min(600_000, Math.max(horizon, 40 * Math.max(T ?? 0, cycle)));
   const q = Math.max(1, m.confirmationQuantity ?? 1);
   let j = phase;

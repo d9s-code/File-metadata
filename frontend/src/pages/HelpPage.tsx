@@ -1461,7 +1461,15 @@ export function HelpPage() {
             pulses?), <strong>③ Back on its band</strong> (how often we listen on its band — only the dwells there count — while
             its beam is on us), <strong>④ Result</strong> — its <strong>POI</strong>: the chance of a <strong>track</strong> within the time allowed, a track being its{" "}
             <em>confirmation quantity</em> of intercepts, each enough good pulses to match the library — and how long it typically takes.
-            The planner works in the background, so even 500+ Modes don&apos;t freeze the page; the time allowed goes from 1 s up to 5 min. <strong>▸ What it means, how to raise it</strong>{" "}
+            The planner works in the background, so even 500+ Modes don&apos;t freeze the page; the time allowed goes from 1 s up to 5 min.
+            It&apos;s in tabs — <strong>Emitters</strong>, <strong>Bands</strong>, <strong>Priorities</strong>, <strong>Build automatically</strong>,{" "}
+            <strong>Settings</strong> — under a line that always says the result. <strong>Priorities</strong>: prioritise by{" "}
+            <strong>all equal</strong>, the <strong>library threat priority</strong> (each Mode its EW Group&apos;s), or{" "}
+            <strong>set for this strategy</strong> (per Emitter). Priorities run 10–100, 100 the highest; the legend table says what each range needs — a
+            track within a time from at least a POI — and you can change it. Each Mode is then judged by its own priority&apos;s need, the highest
+            priorities come first, and suggestions never trade a higher priority for lower ones. Saved on the strategy, not in its versions or dwell
+            files. <strong>Bands</strong> shows where the cycle goes: each band&apos;s share of the cycle and how often it comes round, against the highest
+            priority it serves and whether its Modes get what they need. <strong>▸ What it means, how to raise it</strong>{" "}
             says its POI <strong>in plain words</strong> and why it is what it is, lists changes worked out to raise it (each with{" "}
             <strong>Try it</strong>, which changes the unsaved dwells), and plays it out: its beam sweeping
             past the Platform beside our dwell cycle going round, the intercepts as they happen, the{" "}

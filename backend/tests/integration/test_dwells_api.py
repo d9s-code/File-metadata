@@ -414,3 +414,55 @@ def test_a_dwell_time_is_a_whole_number_of_its_collect_time(editor_client):
     assert "dwell 2 (9400 MHz): 30 ms" in detail and "make it 50 ms" in detail
     # Nothing was saved.
     assert [d["dwell_time_ms"] for d in editor_client.get(url).json()["dwells"]] == [150, 70]
+
+
+def test_priorities_are_kept_on_the_strategy_not_in_its_versions(editor_client):
+    platform = _platform(editor_client, "Priority Site")
+    strategy = editor_client.post("/dwell-strategies", json={"name": "Prioritised", "platform_id": platform["id"]}).json()
+    url = f"/dwell-strategies/{strategy['id']}"
+    before = editor_client.patch(
+        url, json={"dwells": [{"freq_mhz": 3000, "dwell_time_ms": 100, "collect_time_ms": 50}], "save_version": True}
+    ).json()
+    assert before["priorities"] is None  # all equal
+    emitter_id = "8b7f1c0e-3a5d-4c2b-9e1f-0a1b2c3d4e5f"
+    saved = editor_client.patch(
+        url,
+        json={
+            "priorities": {
+                "by": "manual",
+                "manual": {emitter_id: 90},
+                "requirements": [
+                    {"from_priority": 10, "within_s": 60, "poi": 0.5},
+                    {"from_priority": 80, "within_s": 2, "poi": 0.95},
+                ],
+            }
+        },
+    ).json()
+    p = saved["priorities"]
+    assert p["by"] == "manual" and p["manual"] == {emitter_id: 90}
+    # Highest priority first.
+    assert [r["from_priority"] for r in p["requirements"]] == [80, 10]
+    # Not part of the saved version: still saved, and no version made.
+    assert saved["unsaved"] is False and saved["latest_version_number"] == before["latest_version_number"]
+    # A copy takes them along.
+    copy = editor_client.post("/dwell-strategies", json={"name": "Prioritised copy", "platform_id": platform["id"], "copy_from_id": strategy["id"]}).json()
+    assert copy["priorities"]["manual"] == {emitter_id: 90}
+    # Out of range, or two rows from the same priority: refused.
+    assert editor_client.patch(url, json={"priorities": {"by": "manual", "manual": {emitter_id: 5}}}).status_code == 422
+    assert editor_client.patch(url, json={"priorities": {"by": "manual", "manual": {emitter_id: 101}}}).status_code == 422
+    two = [{"from_priority": 50, "within_s": 2, "poi": 0.9}, {"from_priority": 50, "within_s": 5, "poi": 0.9}]
+    assert editor_client.patch(url, json={"priorities": {"by": "library", "requirements": two}}).status_code == 422
+
+
+def test_priorities_never_reach_a_dwell_file(editor_client):
+    dwell_file = _import(editor_client, name="Priority file").json()
+    url = f"/dwell-files/{dwell_file['id']}/xml"
+    before = editor_client.get(url).content
+    for link in dwell_file["links"]:
+        editor_client.patch(
+            f"/dwell-strategies/{link['strategy_id']}",
+            json={"priorities": {"by": "library", "requirements": [{"from_priority": 10, "within_s": 5, "poi": 0.9}]}},
+        )
+    editor_client.post(f"/dwell-files/{dwell_file['id']}/strategies/repin-latest")
+    assert _canonical(editor_client.get(url).content) == _canonical(before)
+    assert b"priorit" not in editor_client.get(url).content.lower()

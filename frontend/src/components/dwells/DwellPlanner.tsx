@@ -8,6 +8,11 @@ import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
 import { ScanAnimation } from "./ScanAnimation";
 import { usePlans } from "./usePlans";
+import { durText, HORIZONS, mhz, ms, pct, tone } from "./plannerFormat";
+import { applyPriorities, libraryPriority, PRIORITISE_BY, readPriorities, type StrategyPriorities } from "./priorities";
+import { PlannerPriorities, requirementsProblem, type PriorityEmitter } from "./PlannerPriorities";
+import { PlannerBands } from "./PlannerBands";
+
 import { better, scorePlans, scoreSets, type PlanScore } from "./planScore";
 import { DEFAULT_OPTIMIZE, optimizeSteps, type OptimizeResult } from "./dwellOptimizer";
 import { CycleStrip, PoiNowBuilt, SearchTrail } from "./AutoBuildGraphics";
@@ -24,6 +29,7 @@ import {
   wholeCollects,
   plan,
   roundToCollects,
+  settingsFor,
   uncoveredParts,
   type Issue,
   type ModePlan,
@@ -150,14 +156,6 @@ function emissionNote(m: PlannerMode): string | null {
 }
 
 /** "16.7 ms", "1.05 s", "11.2 s", "42 s". */
-const ms = (v: number | null) => {
-  if (v == null || !Number.isFinite(v)) return "—";
-  if (v < 1000) return `${num(Math.round(v * 10) / 10)} ms`;
-  const sec = v / 1000;
-  return `${num(sec >= 10 ? Math.round(sec * 10) / 10 : Math.round(sec * 100) / 100)} s`;
-};
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const mhz = (r: [number, number]) => (r[1] - r[0] < 1e-9 ? `${num(r[0])} MHz` : `${num(r[0])}–${num(r[1])} MHz`);
 
 const ISSUE: Record<Issue, { label: string; tone: string }> = {
   not_covered: { label: "Not reached", tone: "bad" },
@@ -195,12 +193,20 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
 }
 
 const PAGE = 25;
+
+/** The planner's tabs, and where the one open is kept (per browser). */
+type PlannerView = "emitters" | "bands" | "priorities" | "build" | "settings";
+const VIEW_KEY = "dwell-planner-view";
+function readView(): PlannerView {
+  try {
+    const v = localStorage.getItem(VIEW_KEY);
+    if (v === "emitters" || v === "bands" || v === "priorities" || v === "build" || v === "settings") return v;
+  } catch {
+    // None kept.
+  }
+  return "emitters";
+}
 /** The Modes an opened Emitter draws to start with (across its problems, worst first); more a page at a time. */
-/** The time allowed's steps, s: up to 5 minutes. */
-const HORIZONS = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300];
-/** "10 s", "1 min", "1.5 min". */
-export const durText = (sec: number) => (sec >= 60 ? `${num(sec / 60)} min` : `${num(sec)} s`);
-const tone = (v: number) => (v >= 0.9 ? "good" : v >= 0.5 ? "warn" : "bad");
 
 /** Where its illumination time comes from, short and in full. */
 function illuminationNote(p: ModePlan, settings: PlannerSettings): { short: string; title: string } | null {
@@ -271,6 +277,8 @@ function Step({ n, name, state, value, children }: { n: number; name: string; st
 const chanceText = (p: number) => (p <= 0 ? "no" : p >= 0.999 ? "a sure" : p < 0.45 ? `about a 1-in-${Math.max(2, Math.round(1 / p))}` : `about a ${pct(p)}`);
 
 /** Changes to the dwells that might raise a Mode's POI — each played against it, to say by how much. */
+export { durText };
+
 export function improvements(p: ModePlan, usable: PlannerDwell[], bw: number, s: PlannerSettings) {
   const cyc = (ds: PlannerDwell[]) => ds.reduce((n, d) => n + d.dwell_time_ms, 0);
   const cycle = cyc(usable);
@@ -648,9 +656,9 @@ function EmitterExplain({
       </div>
       {state.open && (
         <div className="pb-anim">
-          <PoiExplain p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
+          <PoiExplain p={p} usable={usable} settings={settingsFor(p.mode, settings)} bandwidth={bandwidth} cycle={cycle} onTry={onTry} />
           <h4 className="poi-anim-head">Its scan against our cycle</h4>
-          <ScanAnimation key={p.mode.key} plan={p} dwells={usable} bw={bandwidth} settings={settings} />
+          <ScanAnimation key={p.mode.key} plan={p} dwells={usable} bw={bandwidth} settings={settingsFor(p.mode, settings)} />
         </div>
       )}
     </div>
@@ -674,7 +682,8 @@ function ModeRow({
   onExplain?: (p: ModePlan) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const todo = advice(p, usable, settings, cycle, bandwidth);
+  const own = settingsFor(p.mode, settings);
+  const todo = advice(p, usable, own, cycle, bandwidth);
   const assumed = p.assumed.length ? assumedText(p, settings) : [];
   return (
     <>
@@ -692,7 +701,15 @@ function ModeRow({
         </td>
         <td className="mono pb-row-rf">{mhz(p.mode.rf)}</td>
         <td className="num">
-          <strong className={`pb-pct ${p.coverage === 0 ? "bad" : tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+          <strong className={`pb-pct ${p.coverage === 0 ? "bad" : p.mode.need ? (p.met ? "good" : p.pConfirm >= p.mode.need.poi / 2 ? "warn" : "bad") : tone(p.pConfirm)}`}>
+            {pct(p.pConfirm)}
+          </strong>
+          {p.mode.need && (
+            <span className="pb-need" title={`Priority ${p.mode.need.priority}${p.mode.need.from === "manual" ? " (set here)" : p.mode.need.from === "none" ? " (none set: the lowest)" : ""}: needs a track within ${durText(p.mode.need.horizonS)} from ${pct(p.mode.need.poi)} of starts`}>
+              {" "}
+              of {pct(p.mode.need.poi)} in {durText(p.mode.need.horizonS)}
+            </span>
+          )}
         </td>
         <td className="num hint-text">{Number.isFinite(p.medianTrackMs) ? ms(p.medianTrackMs) : "never"}</td>
         <td className="pb-row-todo" title={todo || undefined}>
@@ -709,7 +726,7 @@ function ModeRow({
       {open && (
         <tr className="pb-row-detail">
           <td colSpan={6}>
-            <ModeSteps p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onExplain={onExplain} />
+            <ModeSteps p={p} usable={usable} settings={own} bandwidth={bandwidth} cycle={cycle} onExplain={onExplain} />
           </td>
         </tr>
       )}
@@ -720,27 +737,35 @@ function ModeRow({
 /** An Emitter's result in plain words: how many of its Modes are tracked in time, its worst, and what's wrong where. */
 function EmitterWords({ name, plans, usable, settings, cycle, bandwidth }: { name: string; plans: ModePlan[]; usable: PlannerDwell[]; settings: PlannerSettings; cycle: number; bandwidth: number }) {
   const sc = scorePlans(plans);
-  const h = durText(settings.horizonS);
   const worst = plans.reduce((a, p) => (p.pConfirm < a.pConfirm ? p : a), plans[0]);
   const typical = Number.isFinite(worst.medianTrackMs) ? `, typically after ${ms(worst.medianTrackMs)}` : ", never typically";
   const kinds = (Object.keys(ISSUE) as Issue[]).filter((k) => k !== "ok" && plans.some((p) => p.issue === k));
   const one = sc.n === 1;
+  // What they must reach: all one requirement (all equal, or one priority), or each its own priority's.
+  const needs = new Set(plans.map((p) => (p.mode.need ? `${p.mode.need.priority}` : "")));
+  const need = plans[0].mode.need;
+  const what =
+    needs.size > 1
+      ? "what their priority needs"
+      : need
+        ? `priority ${need.priority}'s need — a track within ${durText(need.horizonS)} from ${pct(need.poi)} of the moments ${name} could start`
+        : `a track within ${durText(settings.horizonS)} from 90% or more of the moments ${name} could start`;
   return (
     <div className="pb-words">
       <h4>In plain words</h4>
       <p className="poi-headline">
         {sc.good === sc.n ? (
           <>
-            <strong className="pb-pct good">{one ? "Its Mode is" : `All ${sc.n} Modes are`}</strong> tracked within {h} from 90% or more of the moments{" "}
-            {name} could start — the worst, {worst.mode.modeName}, {pct(worst.pConfirm)}{typical}.
+            <strong className="pb-pct good">{one ? "Its Mode meets" : `All ${sc.n} Modes meet`}</strong> {what}. The worst, {worst.mode.modeName}: POI{" "}
+            {pct(worst.pConfirm)}
+            {typical}.
           </>
         ) : (
           <>
             <strong className={`pb-pct ${tone(sc.good / sc.n)}`}>
               {sc.good} of {sc.n}
             </strong>{" "}
-            of {name}&apos;s Modes are tracked within {h} from 90% or more of the moments it could start. Its worst, {worst.mode.modeName}: POI{" "}
-            {pct(worst.pConfirm)}
+            of {name}&apos;s Modes meet {what}. Its worst, {worst.mode.modeName}: POI {pct(worst.pConfirm)}
             {typical}.
           </>
         )}
@@ -758,7 +783,7 @@ function EmitterWords({ name, plans, usable, settings, cycle, bandwidth }: { nam
                   <> — no dwell reaches {mergedRanges(items.map((p) => p.mode.rf))}.</>
                 ) : (
                   <>
-                    {items.length > 1 ? `; the worst, ${w.mode.modeName}` : `, ${w.mode.modeName}`}: {advice(w, usable, settings, cycle, bandwidth)}
+                    {items.length > 1 ? `; the worst, ${w.mode.modeName}` : `, ${w.mode.modeName}`}: {advice(w, usable, settingsFor(w.mode, settings), cycle, bandwidth)}
                   </>
                 )}
               </li>
@@ -872,7 +897,8 @@ function EmitterRaise({
               <li key={o.what}>
                 <span className="poi-option">{o.what}</span>
                 <span className="poi-gain">
-                  {before.good} → <strong className={tone(o.after.good / o.after.n)}>{o.after.good}</strong> of {o.after.n} Modes at 90%+
+                  {before.good} → <strong className={tone(o.after.good / o.after.n)}>{o.after.good}</strong> of {o.after.n} Modes{" "}
+                  {plans.some((p) => p.mode.need) ? "meet theirs" : "at 90%+"}
                   <span className="hint-text">
                     {" "}
                     · worst {pct(before.worst)} → {pct(o.after.worst)} · average {pct(before.mean)} → {pct(o.after.mean)}
@@ -950,8 +976,13 @@ function PlannerBoard({
     }
     for (const m of modes) out.get(m.emitterId)?.modes.push(m);
     for (const p of shownPlans) out.get(p.mode.emitterId)?.shown.push(p);
-    // Plans come problems first: each Emitter's first is its worst; the Emitters in that order too.
-    return [...out.values()];
+    // Plans come problems first: each Emitter's first is its worst; the Emitters in that order too — or, prioritised,
+    // the highest priority first, then the most Modes missing what they need.
+    const list = [...out.values()];
+    if (!list.some((g) => g.plans.some((p) => p.mode.need))) return list;
+    const top = (g: (typeof list)[number]) => Math.max(...g.plans.map((p) => p.mode.need?.priority ?? 0));
+    const misses = (g: (typeof list)[number]) => g.plans.filter((p) => !p.met).length;
+    return list.map((g, i) => ({ g, i })).sort((a, b) => top(b.g) - top(a.g) || misses(b.g) - misses(a.g) || a.i - b.i).map((x) => x.g);
   }, [plans, shownPlans, modes]);
   const groups = byEmitter.filter((g) => g.shown.length);
   if (!groups.length) return <p className="hint-text">No Emitter or Mode matches.</p>;
@@ -1011,6 +1042,10 @@ function PlannerBoard({
         const estimates = g.plans.filter((p) => p.assumed.length > 0);
         const kinds = (Object.keys(ISSUE) as Issue[]).filter((k) => counts.get(k));
         const few = g.plans.length <= FEW_MODES;
+        // Its priorities, highest first (none: all equal).
+        const prios = [...new Set(g.plans.map((p) => p.mode.need?.priority).filter((x): x is number => x != null))].sort((a, b) => b - a);
+        const from = g.plans[0].mode.need?.from;
+        const prioTitle = `Priority ${prios.length === 1 ? prios[0] : `${prios[prios.length - 1]}–${prios[0]} (by EW Group)`}${from === "manual" ? ", set for this strategy" : from === "none" ? ": none set, so the lowest" : ", from the library"}`;
         return (
           <section key={g.id} className={`pb-emitter${isOpen ? " open" : ""}`} role="listitem" aria-label={`Emitter ${g.name}`}>
             <button
@@ -1028,9 +1063,22 @@ function PlannerBoard({
             >
               <span className="pb-twist">{isOpen ? "▾" : "▸"}</span>
               <span className="pb-name">
-                <strong>{g.name}</strong>
-                <span className="hint-text" title="Its Modes tracked within the time allowed from 90% or more of starting moments">
-                  {sc.good === sc.n ? `${sc.n} Mode${sc.n === 1 ? "" : "s"}, all at 90%+` : `${sc.good} of ${sc.n} Modes at 90%+`}
+                <strong>
+                  {prios.length > 0 && (
+                    <span className="pb-prio" title={prioTitle}>
+                      {prios.length === 1 ? prios[0] : `${prios[prios.length - 1]}–${prios[0]}`}
+                    </span>
+                  )}
+                  {g.name}
+                </strong>
+                <span className="hint-text" title={prios.length ? "Its Modes that meet what their priority needs" : "Its Modes tracked within the time allowed from 90% or more of starting moments"}>
+                  {prios.length
+                    ? sc.good === sc.n
+                      ? `${sc.n} Mode${sc.n === 1 ? "" : "s"}, all meet theirs`
+                      : `${sc.good} of ${sc.n} Modes meet theirs`
+                    : sc.good === sc.n
+                      ? `${sc.n} Mode${sc.n === 1 ? "" : "s"}, all at 90%+`
+                      : `${sc.good} of ${sc.n} Modes at 90%+`}
                 </span>
               </span>
               <span className="pb-issues">
@@ -1051,7 +1099,7 @@ function PlannerBoard({
                   </span>
                 )}
               </span>
-              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: POI ${pct(worst.pConfirm)} within ${durText(settings.horizonS)} (a track: its confirmation quantity of intercepts)`}>
+              <span className="pb-bar" title={`Its worst Mode, ${worst.mode.modeName}: POI ${pct(worst.pConfirm)} within ${durText(worst.mode.need?.horizonS ?? settings.horizonS)} (a track: its confirmation quantity of intercepts)`}>
                 <span className={`pb-fill ${tone(worst.pConfirm)}`} style={{ width: `${Math.max(1, worst.pConfirm * 100)}%` }} />
               </span>
               <span className="pb-score">
@@ -1684,6 +1732,8 @@ export function DwellPlanner({
   canEdit,
   onApply,
   onSummary,
+  priorities,
+  onSavePriorities,
 }: {
   dwells: PlannerDwell[];
   bandwidth: number;
@@ -1693,8 +1743,34 @@ export function DwellPlanner({
   onApply: (dwells: PlannerDwell[], what: string) => void;
   /** The result in a line, each time it's worked out (null: nothing to plan). */
   onSummary?: (summary: PlannerSummary | null) => void;
+  /** How the strategy prioritises its Emitters, as saved (none: all equal). */
+  priorities?: Partial<StrategyPriorities> | null;
+  onSavePriorities?: (p: StrategyPriorities) => Promise<unknown>;
 }) {
   const modes = usePlannerModes(platformIds);
+  const [view, setViewState] = useState<PlannerView>(readView);
+  const setView = (v: PlannerView) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      // Not kept: Emitters next time.
+    }
+  };
+  // The priorities: as saved, and as being edited (shown in the planner at once).
+  const savedKey = JSON.stringify(priorities ?? null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const saved = useMemo(() => readPriorities(priorities), [savedKey]);
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => setDraft(saved), [saved]);
+  const [savingPriorities, setSavingPriorities] = useState(false);
+  const priorityDirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  // A draft with a mistake in it isn't applied: the last good one stands.
+  const effective = draft.by !== "equal" && requirementsProblem(draft.requirements) ? saved : draft;
+  const effectiveKey = JSON.stringify(effective);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const needModes = useMemo(() => (modes ? applyPriorities(modes, effective) : undefined), [modes, effectiveKey]);
+  const prioritised = effective.by !== "equal";
   const [settings, setSettingsState] = useState(readSettings);
   const [message, setMessage] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
@@ -1711,7 +1787,29 @@ export function DwellPlanner({
   const deferredDwells = useDeferredValue(sameDwells);
   const deferredSettings = useDeferredValue(settings);
   const usable = useMemo(() => deferredDwells.filter((d) => d.freq_mhz > 0 && d.dwell_time_ms > 0), [deferredDwells]);
-  const { plans, busy } = usePlans(modes, usable, bandwidth, deferredSettings);
+  const { plans, busy } = usePlans(needModes, usable, bandwidth, deferredSettings);
+  const total = useMemo(() => scorePlans(plans ?? []), [plans]);
+  const priorityEmitters = useMemo<PriorityEmitter[]>(() => {
+    const by = new Map<string, { id: string; name: string; modes: PlannerMode[] }>();
+    for (const m of modes ?? []) {
+      const e = by.get(m.emitterId) ?? { id: m.emitterId, name: m.emitterName, modes: [] };
+      e.modes.push(m);
+      by.set(m.emitterId, e);
+    }
+    return [...by.values()].map((e) => ({ id: e.id, name: e.name, modes: e.modes.length, library: libraryPriority(e.modes) }));
+  }, [modes]);
+  async function savePriorities() {
+    if (!onSavePriorities) return;
+    setSavingPriorities(true);
+    try {
+      await onSavePriorities(draft);
+      setMessage("Priorities saved.");
+    } catch {
+      setMessage("The priorities couldn't be saved — try again.");
+    } finally {
+      setSavingPriorities(false);
+    }
+  }
 
   useEffect(() => {
     if (!onSummary) return;
@@ -1772,6 +1870,7 @@ export function DwellPlanner({
   const emitterCount = new Set((plans ?? []).map((p) => p.mode.emitterId)).size;
   const estimateCount = (plans ?? []).filter((p) => p.assumed.length > 0).length;
   const filtering = !!(q || issueFilter || onlyEstimates || onlyProblems);
+  const bandCount = new Set(usable.map((d) => d.freq_mhz)).size;
 
   function apply(next: PlannerDwell[], what: string) {
     onApply(next, what);
@@ -1783,13 +1882,28 @@ export function DwellPlanner({
     setMessage("Trying one collect more on each dwell…");
     // Let the message draw before the work.
     setTimeout(() => {
-      const fix = breakSynchronism(modes, usable, bandwidth, settings);
+      const fix = breakSynchronism(needModes ?? modes, usable, bandwidth, settings);
       setTrying(false);
       if (!fix) return setMessage("No single dwell one collect longer helps — try another order, or other dwell times.");
       const d = fix.dwells[fix.changed];
       apply(fix.dwells, `Dwell ${fix.changed + 1} (${num(d.freq_mhz)} MHz) made ${ms(d.dwell_time_ms)}: the cycle out of step with the scans`);
     }, 30);
   }
+
+  const tab = (id: PlannerView, label: React.ReactNode) => (
+    <button
+      type="button"
+      role="tab"
+      id={`planner-tab-${id}`}
+      aria-selected={view === id}
+      aria-controls="planner-tabpanel"
+      className={view === id ? "tab active" : "tab"}
+      onClick={() => setView(id)}
+    >
+      {label}
+    </button>
+  );
+  const byLabel = PRIORITISE_BY.find((o) => o.value === effective.by)!.label;
 
   return (
     <section className="card dwell-planner" aria-label="Planner" id="dwell-planner">
@@ -1799,30 +1913,6 @@ export function DwellPlanner({
           <p className="hint-text">
             How likely each of {title} is to be intercepted with these dwells — worked out as you edit them.
           </p>
-        </div>
-        <div className="planner-settings">
-          {numberSetting("pulses", "Pulses to detect", "", 1, "How many of a Mode's pulses the receiver needs to detect it")}
-          <label className="planner-setting" title="Where those pulses must fall">
-            in one
-            <select value={settings.within} onChange={(e) => setSettings({ within: e.target.value as PlannerSettings["within"] })}>
-              <option value="dwell">dwell</option>
-              <option value="collect">collect</option>
-            </select>
-          </label>
-          {numberSetting("beamwidthDeg", "Default beamwidth", "°", 0.1, "For an Emitter with no beamwidth of its own (none on its scans): how long each scan lights the Platform. Each Emitter's own — its Mode's scan's, else the narrowest of its scans' — comes first.")}
-          {numberSetting("scanWobblePct", "Scan wobble ±", "%", 0, "How much each radar's scan period varies from one sweep to the next. No real antenna is exact, so a scan that's a whole number of our cycles drifts out of step instead of missing for ever. 0: exact (the strictest).")}
-          <label className="planner-setting" title="The time allowed for a track — up to 5 minutes">
-            Within
-            <select value={settings.horizonS} onChange={(e) => setSettings({ horizonS: Number(e.target.value) })} aria-label="Time allowed">
-              {[...new Set([...HORIZONS, settings.horizonS])]
-                .sort((a, b) => a - b)
-                .map((v) => (
-                  <option key={v} value={v}>
-                    {durText(v)}
-                  </option>
-                ))}
-            </select>
-          </label>
         </div>
       </div>
 
@@ -1855,7 +1945,10 @@ export function DwellPlanner({
                   className={`planner-issue ${ISSUE[k].tone} planner-filter${issueFilter === k ? " active" : ""}`}
                   aria-pressed={issueFilter === k}
                   title={issueFilter === k ? "Show every problem again" : `Show only these ${counts.get(k)}`}
-                  onClick={() => setIssueFilter(issueFilter === k ? null : k)}
+                  onClick={() => {
+                    setIssueFilter(issueFilter === k ? null : k);
+                    setView("emitters");
+                  }}
                 >
                   {counts.get(k)} {ISSUE[k].label.toLowerCase()}
                 </button>
@@ -1866,22 +1959,56 @@ export function DwellPlanner({
                 className={`planner-issue warn planner-filter${onlyEstimates ? " active" : ""}`}
                 aria-pressed={onlyEstimates}
                 title={onlyEstimates ? "Show them all again" : "Show only the Modes whose POI is an estimate (data missing on their Emitter)"}
-                onClick={() => setOnlyEstimates(!onlyEstimates)}
+                onClick={() => {
+                  setOnlyEstimates(!onlyEstimates);
+                  setView("emitters");
+                }}
               >
                 ⚠ {estimateCount} estimate{estimateCount === 1 ? "" : "s"}
               </button>
             )}
-            <label className="inline-check">
-              <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
-              Only problems
-            </label>
           </div>
-          <p className="hint-text planner-assumptions">
-            Counted as: an intercept is {settings.pulses} pulses inside one {settings.within} while its beam is on us; a track takes
-            each Mode&apos;s confirmation quantity of intercepts (its <em>Track needs</em> on the Emitter); POI is the chance of a track within{" "}
-            {durText(settings.horizonS)}. Change these above.
+          <p className="hint-text planner-judged">
+            {prioritised ? (
+              <>
+                Prioritised by <strong>{byLabel.toLowerCase()}</strong>: <strong>{total.good} of {total.n}</strong> Modes meet what their priority needs
+                {total.tiers.length > 1 && (
+                  <>
+                    {" "}({total.tiers.map((t) => `${t[0]}: ${t[1]}/${t[2]}`).join(" · ")})
+                  </>
+                )}
+                .{" "}
+              </>
+            ) : (
+              <>
+                All equal: POI is the chance of a track within <strong>{durText(settings.horizonS)}</strong>; 90% or more counts as met.{" "}
+              </>
+            )}
+            <button type="button" className="link-button" onClick={() => setView("priorities")}>
+              Priorities
+            </button>
+            {" · "}
+            <button type="button" className="link-button" onClick={() => setView("settings")}>
+              {settings.pulses} pulses in one {settings.within}
+            </button>
           </p>
+          {message && (
+            <p className="hint-text planner-message" role="status">
+              {message}
+            </p>
+          )}
 
+          <div className="tab-bar planner-tabs" role="tablist" aria-label="Planner views">
+            {tab("emitters", <>Emitters <span className="tab-count">{emitterCount}</span></>)}
+            {tab("bands", <>Bands <span className="tab-count">{bandCount}</span></>)}
+            {tab("priorities", <>Priorities{priorityDirty && <span className="tab-count tab-count-warn" title="Not saved">•</span>}</>)}
+            {tab("build", "Build automatically")}
+            {tab("settings", "Settings")}
+          </div>
+
+          <div className="planner-tabpanel" role="tabpanel" id="planner-tabpanel" aria-labelledby={`planner-tab-${view}`}>
+            {view === "emitters" && (
+              <>
           {canEdit && (notWhole > 0 || toLengthen > 0 || toAdd > 0 || counts.get("synchronism")) && (
             <div className="planner-actions">
               {notWhole > 0 && (
@@ -1906,17 +2033,6 @@ export function DwellPlanner({
               )}
             </div>
           )}
-          {message && (
-            <p className="hint-text planner-message" role="status">
-              {message}
-            </p>
-          )}
-
-<details className="planner-auto-box">
-            <summary>Build the dwells automatically for chosen Emitters</summary>
-            <AutoBuild platformIds={platformIds} modes={modes ?? []} usable={usable} bandwidth={bandwidth} settings={deferredSettings} canEdit={canEdit} onApply={apply} />
-          </details>
-
           <div className="planner-nav">
             <input
               type="search"
@@ -1931,6 +2047,10 @@ export function DwellPlanner({
             <button type="button" className="button secondary small" disabled={filtering} onClick={() => setOpenEmitters(new Set())}>
               Close all
             </button>
+            <label className="inline-check">
+              <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
+              Only problems
+            </label>
             {filtering && (
               <span className="hint-text">
                 {shown.length} of {plans.length} Modes in {emitterIds.length} Emitter{emitterIds.length === 1 ? "" : "s"}{" "}
@@ -1952,7 +2072,7 @@ export function DwellPlanner({
           <PlannerBoard
             plans={plans}
             shownPlans={shown}
-            modes={modes ?? []}
+            modes={needModes ?? []}
             usable={usable}
             settings={settings}
             bandwidth={bandwidth}
@@ -1962,8 +2082,60 @@ export function DwellPlanner({
             setOpen={setOpenEmitters}
             listMatches={filtering}
           />
-          <details className="planner-model">
-            <summary>How it works it out</summary>
+              </>
+            )}
+            {view === "bands" && <PlannerBands plans={plans} dwells={usable} bandwidth={bandwidth} prioritised={prioritised} />}
+            {view === "priorities" && (
+              <PlannerPriorities
+                value={draft}
+                saved={saved}
+                emitters={priorityEmitters}
+                horizonS={settings.horizonS}
+                canEdit={canEdit && !!onSavePriorities}
+                saving={savingPriorities}
+                onChange={setDraft}
+                onSave={savePriorities}
+              />
+            )}
+            {view === "build" && (
+              <div className="planner-auto-box">
+                <p className="hint-text">Build the dwells from scratch for the Emitters you choose{prioritised ? ", the highest priorities first" : ""}.</p>
+                <AutoBuild platformIds={platformIds} modes={needModes ?? []} usable={usable} bandwidth={bandwidth} settings={deferredSettings} canEdit={canEdit} onApply={apply} />
+              </div>
+            )}
+            {view === "settings" && (
+              <div className="planner-settings-tab">
+        <div className="planner-settings">
+          {numberSetting("pulses", "Pulses to detect", "", 1, "How many of a Mode's pulses the receiver needs to detect it")}
+          <label className="planner-setting" title="Where those pulses must fall">
+            in one
+            <select value={settings.within} onChange={(e) => setSettings({ within: e.target.value as PlannerSettings["within"] })}>
+              <option value="dwell">dwell</option>
+              <option value="collect">collect</option>
+            </select>
+          </label>
+          {numberSetting("beamwidthDeg", "Default beamwidth", "°", 0.1, "For an Emitter with no beamwidth of its own (none on its scans): how long each scan lights the Platform. Each Emitter's own — its Mode's scan's, else the narrowest of its scans' — comes first.")}
+          {numberSetting("scanWobblePct", "Scan wobble ±", "%", 0, "How much each radar's scan period varies from one sweep to the next. No real antenna is exact, so a scan that's a whole number of our cycles drifts out of step instead of missing for ever. 0: exact (the strictest).")}
+          <label className="planner-setting" title="The time allowed for a track — up to 5 minutes">
+            Within
+            <select value={settings.horizonS} onChange={(e) => setSettings({ horizonS: Number(e.target.value) })} aria-label="Time allowed">
+              {[...new Set([...HORIZONS, settings.horizonS])]
+                .sort((a, b) => a - b)
+                .map((v) => (
+                  <option key={v} value={v}>
+                    {durText(v)}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </div>
+                <p className="hint-text planner-assumptions">
+                  Counted as: an intercept is {settings.pulses} pulses inside one {settings.within} while its beam is on us; a track takes each Mode&apos;s
+                  confirmation quantity of intercepts (its <em>Track needs</em> on the Emitter); POI is the chance of a track within{" "}
+                  {prioritised ? "the time its priority allows (Priorities)" : durText(settings.horizonS)}. These settings are kept in this browser.
+                </p>
+          <section className="planner-model" aria-label="How it works it out">
+            <h4>How it works it out</h4>
             <ul>
               <li>
                 A Mode is seen when the receiver sits on its frequency long enough for {settings.pulses} pulses in one {settings.within}: pulses
@@ -2001,7 +2173,10 @@ export function DwellPlanner({
                 alone is shown beside it. Changes keep dwell times whole numbers of their collects.
               </li>
             </ul>
-          </details>
+          </section>
+              </div>
+            )}
+          </div>
         </>
       )}
     </section>

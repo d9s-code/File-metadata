@@ -422,6 +422,8 @@ export function DwellsEditor({
         canEdit={canEdit}
         onApply={(next) => setRows(next.map(toRow))}
         onSummary={setPlanSummary}
+        priorities={strategy.priorities}
+        onSavePriorities={canEdit ? (priorities) => onSave({ priorities }) : undefined}
       />
     )}
     </>

@@ -1,5 +1,6 @@
 import { api } from "./client";
 import type { EmitterDiffResult, VersionSummary } from "../types/versioning";
+import type { StrategyPriorities } from "../components/dwells/priorities";
 
 /** One dwell: where the receiver sits (MHz) and for how long (ms), as in the file. */
 export interface Dwell {
@@ -96,6 +97,8 @@ export interface DwellStrategy {
   split_mode: { collect_time: string; dwell_time: string; freqs: string[] }[] | null;
   /** The chart band around each dwell; null: the app-wide default. */
   bandwidth_mhz: number | null;
+  /** How the planner prioritises the Emitters, and what each priority needs; null: all equal. Not in versions. */
+  priorities?: StrategyPriorities | null;
   latest_version_number: number | null;
   unsaved: boolean;
   used_in: StrategyUse[];
@@ -112,6 +115,7 @@ export interface DwellStrategyUpdate {
   manual_collect_time_ms?: number;
   dwells?: Dwell[];
   bandwidth_mhz?: number | null;
+  priorities?: StrategyPriorities | null;
   /** Also save the result as a new version (when it differs from the latest). */
   save_version?: boolean;
   change_summary?: string | null;

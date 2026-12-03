@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AliasPath, BaseModel, ConfigDict, Field, field_validator
@@ -26,6 +27,42 @@ class DwellStrategyCreate(BaseModel):
     copy_from_id: UUID | None = None
 
 
+class PriorityRequirement(BaseModel):
+    """What a Mode of this priority or more (up to the next row) must reach: a track within `within_s`
+    from `poi` of the moments it could start."""
+
+    from_priority: int = Field(ge=10, le=100)
+    within_s: float = Field(gt=0, le=300)
+    poi: float = Field(gt=0, le=1)
+
+
+class StrategyPriorities(BaseModel):
+    """How the planner prioritises the Emitters: all equal (one requirement, the planner's own setting), by
+    the library's threat priority (each Mode its EW Group's), or set for this Strategy (a priority per
+    Emitter; one not set takes the library's). Priorities run 10-100, 100 the highest."""
+
+    by: Literal["equal", "library", "manual"] = "equal"
+    # Emitter id -> its priority here.
+    manual: dict[str, int] = Field(default_factory=dict, max_length=2000)
+    requirements: list[PriorityRequirement] = Field(default_factory=list, max_length=10)
+
+    @field_validator("manual")
+    @classmethod
+    def _priorities_in_range(cls, v: dict[str, int]) -> dict[str, int]:
+        for key, value in v.items():
+            UUID(key)
+            if not 10 <= value <= 100:
+                raise ValueError("a priority runs from 10 to 100")
+        return v
+
+    @field_validator("requirements")
+    @classmethod
+    def _one_row_per_priority(cls, v: list[PriorityRequirement]) -> list[PriorityRequirement]:
+        if len({r.from_priority for r in v}) != len(v):
+            raise ValueError("each requirement starts at a different priority")
+        return sorted(v, key=lambda r: -r.from_priority)
+
+
 class DwellStrategyUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     # Replaces the Platforms it covers; [] makes it a default dwell.
@@ -35,6 +72,8 @@ class DwellStrategyUpdate(BaseModel):
     dwells: list[Dwell] | None = Field(default=None, max_length=500)
     # None clears it: the app-wide default applies again.
     bandwidth_mhz: float | None = Field(default=None, gt=0)
+    # None clears it: all equal again.
+    priorities: StrategyPriorities | None = None
     # Also save the result as a new version (when it differs from the latest).
     save_version: bool = False
     change_summary: str | None = Field(default=None, max_length=2000)
@@ -132,6 +171,7 @@ class DwellStrategyOut(BaseModel):
     rapid_df: dict | None
     split_mode: list | None
     bandwidth_mhz: float | None
+    priorities: dict | None = None
     latest_version_number: int | None
     unsaved: bool
     used_in: list[StrategyUse]

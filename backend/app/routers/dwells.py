@@ -190,6 +190,7 @@ def _strategy_out(db: Session, strategy: DwellStrategy) -> DwellStrategyOut:
         rapid_df=strategy.rapid_df,
         split_mode=strategy.split_mode,
         bandwidth_mhz=strategy.bandwidth_mhz,
+        priorities=strategy.priorities,
         latest_version_number=latest.version_number if latest else None,
         unsaved=latest is None or latest.snapshot != strategy_snapshot(strategy),
         used_in=sorted(
@@ -314,6 +315,7 @@ def create_strategy(
             else [dict(d, freqs=list(d["freqs"])) for d in DEFAULT_SPLIT_MODE]
         ),
         bandwidth_mhz=source.bandwidth_mhz if source else None,
+        priorities=dict(source.priorities) if source and source.priorities is not None else None,
         created_by=user.id,
     )
     _set_platforms(strategy, platforms)
@@ -383,6 +385,8 @@ def update_strategy(
     if payload.dwells is not None:
         # Whole entries, defaults included (exclude_unset drops them inside).
         fields["dwells"] = [d.model_dump() for d in payload.dwells]
+    if payload.priorities is not None:
+        fields["priorities"] = payload.priorities.model_dump()
     changing_platforms = payload.platform_ids is not None and list(dict.fromkeys(payload.platform_ids)) != strategy.platform_ids
     platforms = (
         _platforms(db, payload.platform_ids)
