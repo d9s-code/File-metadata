@@ -807,10 +807,37 @@ export function modeTimeline(
 const ISSUE_ORDER: Issue[] = ["not_covered", "too_short", "illumination_too_short", "synchronism", "partly_covered", "slow", "ok"];
 
 /** Every Mode against the dwells, problems first. */
+/** What a Mode's result depends on, apart from its name and its RF — where the dwells reach it stands in for its RF.
+ * Two Modes with the same key get the same result (often hundreds: one Mode written out once per RF band). */
+function planKey(m: PlannerMode, dwells: PlannerDwell[], bw: number): string {
+  const bare = ({ key: _k, emitterId: _e, emitterName: _n, modeName: _m, rf: _rf, otherScans, ...rest }: PlannerMode): unknown => ({
+    ...rest,
+    otherScans: otherScans?.map(bare),
+  });
+  const r = reach(m, dwells, bw);
+  const total = r.segs.reduce((n, g) => n + g.width, 0) || 1;
+  return JSON.stringify([
+    bare(m),
+    r.segs.map((g) => [g.covering, Math.round((g.width / total) * 1e9)]),
+    r.share ? [...r.share].map(([i, f]) => [i, Math.round(f * 1e9)]) : null,
+    r.coverage == null ? null : Math.round(r.coverage * 1e9),
+  ]);
+}
+
+/** Every Mode played against the dwells, problems first. Modes the same but for their name and RF (as far as the
+ * dwells can tell) are played once. */
 export function plan(modes: PlannerMode[], dwells: PlannerDwell[], bw: number, s: PlannerSettings): ModePlan[] {
   const usable = dwells.filter((d) => d.freq_mhz > 0 && d.dwell_time_ms > 0);
+  const done = new Map<string, ModePlan>();
   return modes
-    .map((m) => planMode(m, usable, bw, s))
+    .map((m) => {
+      const k = planKey(m, usable, bw);
+      const hit = done.get(k);
+      if (hit) return { ...hit, mode: { ...hit.mode, key: m.key, emitterId: m.emitterId, emitterName: m.emitterName, modeName: m.modeName, rf: m.rf } };
+      const p = planMode(m, usable, bw, s);
+      done.set(k, p);
+      return p;
+    })
     .sort(
       (a, b) =>
         ISSUE_ORDER.indexOf(a.issue) - ISSUE_ORDER.indexOf(b.issue) ||
@@ -865,11 +892,12 @@ export function addForUncovered(dwells: PlannerDwell[], plans: ModePlan[], bw: n
     for (const g of uncoveredParts(p.mode.rf, dwells, bw)) gaps.push({ ...g, need: p.needMs });
   }
   gaps.sort((a, b) => a.lo - b.lo);
-  // Overlapping gaps merged, keeping the longest need.
+  // Overlapping gaps merged — and gaps that fit in one band together (a dwell each would only slow the cycle) —
+  // keeping the longest need.
   const merged: typeof gaps = [];
   for (const g of gaps) {
     const last = merged[merged.length - 1];
-    if (last && g.lo <= last.hi + EPS) {
+    if (last && (g.lo <= last.hi + EPS || Math.max(last.hi, g.hi) - last.lo <= bw + EPS)) {
       last.hi = Math.max(last.hi, g.hi);
       last.need = Math.max(last.need, g.need);
     } else merged.push({ ...g });
@@ -878,11 +906,10 @@ export function addForUncovered(dwells: PlannerDwell[], plans: ModePlan[], bw: n
   for (const g of merged) {
     const time = s.within === "collect" ? wholeCollects(Math.max(collect, g.need), Math.max(collect, Math.ceil(g.need))) : wholeCollects(g.need, collect);
     const c = s.within === "collect" ? Math.max(collect, Math.ceil(g.need)) : collect;
-    // A single frequency (no width) gets one dwell on it.
-    if (g.hi - g.lo < EPS) added.push({ freq_mhz: Math.round(g.lo * 1000) / 1000, dwell_time_ms: time, collect_time_ms: c });
-    for (let f = g.lo + bw / 2; f - bw / 2 < g.hi - EPS; f += bw) {
-      added.push({ freq_mhz: Math.round(f * 1000) / 1000, dwell_time_ms: time, collect_time_ms: c });
-    }
+    // As few bands as cover it, centred on it (a single frequency: one dwell on it).
+    const n = Math.max(1, Math.ceil((g.hi - g.lo) / bw - 1e-6));
+    const first = (g.lo + g.hi) / 2 - ((n - 1) * bw) / 2;
+    for (let k = 0; k < n; k++) added.push({ freq_mhz: Math.round((first + k * bw) * 1000) / 1000, dwell_time_ms: time, collect_time_ms: c });
   }
   return [...dwells, ...added];
 }

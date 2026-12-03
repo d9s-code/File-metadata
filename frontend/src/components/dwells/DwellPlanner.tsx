@@ -7,6 +7,8 @@ import { usePlatformsEmitterOverlay } from "./platformOverlay";
 import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
 import { ScanAnimation } from "./ScanAnimation";
+import { usePlans } from "./usePlans";
+import { better, scorePlans, scoreSets, type PlanScore } from "./planScore";
 import { DEFAULT_OPTIMIZE, optimizeSteps, type OptimizeResult } from "./dwellOptimizer";
 import { CycleStrip, PoiNowBuilt, SearchTrail } from "./AutoBuildGraphics";
 import {
@@ -194,7 +196,6 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
 
 const PAGE = 25;
 /** The Modes an opened Emitter draws to start with (across its problems, worst first); more a page at a time. */
-const EMITTER_FIRST = 10;
 /** The time allowed's steps, s: up to 5 minutes. */
 const HORIZONS = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300];
 /** "10 s", "1 min", "1.5 min". */
@@ -621,6 +622,8 @@ function EmitterExplain({
   const drawable = plans.filter((p) => p.coverage > 0);
   if (!drawable.length || !usable.length) return null;
   const p = drawable.find((x) => x.mode.key === state.key) ?? drawable[0];
+  // Only the worst PAGE to pick from (hundreds of options are slow), and the one shown; any other via its line below.
+  const pickable = drawable.slice(0, PAGE).some((x) => x === p) ? drawable.slice(0, PAGE) : [...drawable.slice(0, PAGE), p];
   return (
     <div className="pb-emitter-scan" id={`pb-explain-${id}`}>
       <div className="pb-emitter-scan-head">
@@ -631,7 +634,7 @@ function EmitterExplain({
           <label className="planner-setting">
             for Mode
             <select value={p.mode.key} onChange={(e) => setState({ open: true, key: e.target.value })} aria-label="The Mode explained">
-              {drawable.map((x, k) => (
+              {pickable.map((x, k) => (
                 <option key={x.mode.key} value={x.mode.key}>
                   {x.mode.modeName} — POI {pct(x.pConfirm)}
                   {k === 0 ? " (worst)" : ""}
@@ -714,9 +717,196 @@ function ModeRow({
   );
 }
 
-/** The Modes by Emitter: a line each — its worst Mode's chance as a bar, its problems — folded by default; opened, its Modes a line each by problem, worst first, a page at a time; a line opens to its four steps. */
+/** An Emitter's result in plain words: how many of its Modes are tracked in time, its worst, and what's wrong where. */
+function EmitterWords({ name, plans, usable, settings, cycle, bandwidth }: { name: string; plans: ModePlan[]; usable: PlannerDwell[]; settings: PlannerSettings; cycle: number; bandwidth: number }) {
+  const sc = scorePlans(plans);
+  const h = durText(settings.horizonS);
+  const worst = plans.reduce((a, p) => (p.pConfirm < a.pConfirm ? p : a), plans[0]);
+  const typical = Number.isFinite(worst.medianTrackMs) ? `, typically after ${ms(worst.medianTrackMs)}` : ", never typically";
+  const kinds = (Object.keys(ISSUE) as Issue[]).filter((k) => k !== "ok" && plans.some((p) => p.issue === k));
+  const one = sc.n === 1;
+  return (
+    <div className="pb-words">
+      <h4>In plain words</h4>
+      <p className="poi-headline">
+        {sc.good === sc.n ? (
+          <>
+            <strong className="pb-pct good">{one ? "Its Mode is" : `All ${sc.n} Modes are`}</strong> tracked within {h} from 90% or more of the moments{" "}
+            {name} could start — the worst, {worst.mode.modeName}, {pct(worst.pConfirm)}{typical}.
+          </>
+        ) : (
+          <>
+            <strong className={`pb-pct ${tone(sc.good / sc.n)}`}>
+              {sc.good} of {sc.n}
+            </strong>{" "}
+            of {name}&apos;s Modes are tracked within {h} from 90% or more of the moments it could start. Its worst, {worst.mode.modeName}: POI{" "}
+            {pct(worst.pConfirm)}
+            {typical}.
+          </>
+        )}
+      </p>
+      {kinds.length > 0 && (
+        <ul className="pb-words-list">
+          {kinds.map((k) => {
+            const items = plans.filter((p) => p.issue === k);
+            const w = items[0];
+            const n = `${items.length} Mode${items.length === 1 ? "" : "s"}`;
+            return (
+              <li key={k}>
+                <span className={`planner-issue ${ISSUE[k].tone}`}>{ISSUE[k].label}</span> {n}
+                {k === "not_covered" ? (
+                  <> — no dwell reaches {mergedRanges(items.map((p) => p.mode.rf))}.</>
+                ) : (
+                  <>
+                    {items.length > 1 ? `; the worst, ${w.mode.modeName}` : `, ${w.mode.modeName}`}: {advice(w, usable, settings, cycle, bandwidth)}
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Changes to the dwells that would raise an Emitter — each played against all its Modes, in the background — best first. */
+function EmitterRaise({
+  plans,
+  modes,
+  usable,
+  bandwidth,
+  settings,
+  onTry,
+  auto,
+}: {
+  plans: ModePlan[];
+  modes: PlannerMode[];
+  usable: PlannerDwell[];
+  bandwidth: number;
+  settings: PlannerSettings;
+  onTry?: (dwells: PlannerDwell[], what: string) => void;
+  /** Work them out straight away (only a few Emitters open); else on asking. */
+  auto: boolean;
+}) {
+  const [asked, setAsked] = useState(false);
+  const run = auto || asked;
+  const before = useMemo(() => scorePlans(plans), [plans]);
+  const cycle = usable.reduce((n, d) => n + d.dwell_time_ms, 0);
+  const cands = useMemo(() => {
+    if (!usable.length) return [];
+    const out: { what: string; dwells: PlannerDwell[] }[] = [];
+    if (plans.some((p) => p.coverage < 1 - 1e-9)) {
+      const n = addForUncovered(usable, plans, bandwidth, settings);
+      const k = n.length - usable.length;
+      if (k > 0) out.push({ what: `Add ${k === 1 ? "a dwell" : `${k} dwells`} for its RF no dwell reaches`, dwells: n });
+    }
+    if (plans.some((p) => p.issue === "too_short")) {
+      const n = roundToCollects(lengthenShort(usable, plans, settings));
+      if (n.some((d, i) => d.dwell_time_ms !== usable[i]?.dwell_time_ms)) out.push({ what: "Lengthen the dwells on its bands that are too short for its pulses", dwells: n });
+    }
+    // The worst of each of its problems (one some dwell reaches): its own ways up, tried on all its Modes.
+    const seen = new Set<Issue>();
+    for (const p of plans) {
+      if (p.coverage <= 0 || p.issue === "ok" || seen.has(p.issue) || seen.size >= 3) continue;
+      seen.add(p.issue);
+      for (const c of improvements(p, usable, bandwidth, settings)) out.push({ what: `${c.what} (worked out for ${p.mode.modeName})`, dwells: c.dwells });
+    }
+    const keys = new Set<string>();
+    return out
+      .filter((c) => {
+        const k = c.dwells.map((d) => `${d.freq_mhz},${d.dwell_time_ms},${d.collect_time_ms}`).join(";");
+        if (keys.has(k)) return false;
+        keys.add(k);
+        return true;
+      })
+      .slice(0, 8);
+  }, [plans, usable, bandwidth, settings]);
+  const [scores, setScores] = useState<{ cands: typeof cands; scores: PlanScore[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setScores(null);
+    setFailed(false);
+    if (!cands.length || !run) return;
+    const job = scoreSets(modes, cands.map((c) => c.dwells), bandwidth, settings);
+    let live = true;
+    job.result.then(
+      (sc) => live && setScores({ cands, scores: sc }),
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+      job.cancel();
+    };
+  }, [cands, modes, bandwidth, settings, run]);
+
+  if (before.good === before.n && before.worst >= 0.999) return null;
+  const options = scores
+    ? scores.cands
+        .map((c, i) => ({ ...c, after: scores.scores[i], cycleAfter: c.dwells.reduce((n, d) => n + d.dwell_time_ms, 0) }))
+        .filter((c) => better(c.after, before))
+        .sort((a, b) => (better(a.after, b.after) ? -1 : better(b.after, a.after) ? 1 : 0))
+        .slice(0, 4)
+    : [];
+  return (
+    <div className="poi-raise pb-raise">
+      <h4>How to raise it</h4>
+      {!cands.length ? (
+        <p className="hint-text">Nothing to try from these dwells — its problems need data on the Emitter, or fewer pulses to detect.</p>
+      ) : !run ? (
+        <button type="button" className="button secondary small" onClick={() => setAsked(true)}>
+          Work out {cands.length} way{cands.length === 1 ? "" : "s"} to raise it
+        </button>
+      ) : failed ? (
+        <p className="hint-text">Couldn&apos;t work them out — open a Mode below for its own.</p>
+      ) : !scores ? (
+        <p className="hint-text planner-busy" role="status">
+          Trying {cands.length} change{cands.length === 1 ? "" : "s"} on all {before.n} of its Modes…
+        </p>
+      ) : !options.length ? (
+        <p className="hint-text">None of the changes tried helps it overall — open a Mode below for its own.</p>
+      ) : (
+        <>
+          <ul>
+            {options.map((o) => (
+              <li key={o.what}>
+                <span className="poi-option">{o.what}</span>
+                <span className="poi-gain">
+                  {before.good} → <strong className={tone(o.after.good / o.after.n)}>{o.after.good}</strong> of {o.after.n} Modes at 90%+
+                  <span className="hint-text">
+                    {" "}
+                    · worst {pct(before.worst)} → {pct(o.after.worst)} · average {pct(before.mean)} → {pct(o.after.mean)}
+                    {o.cycleAfter !== cycle && ` · cycle ${ms(cycle)} → ${ms(o.cycleAfter)}`}
+                  </span>
+                </span>
+                {onTry && (
+                  <button type="button" className="button secondary small" onClick={() => onTry(o.dwells, o.what)}>
+                    Try it
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="hint-text">
+            Each tried on all its Modes. <strong>Try it</strong> changes the unsaved dwells above; every Emitter is checked again — keep it if
+            it&apos;s better overall, then save.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** An Emitter with fewer Modes than this lists them as soon as it's opened; more, and they wait behind their problems. */
+const FEW_MODES = 8;
+
+/** The Emitters: a line each — its worst Mode's POI as a bar, how many of its Modes are tracked in time, its problems —
+ * folded by default. Opened: the Emitter in plain words, ways to raise it, one of its Modes explained, and its Modes
+ * behind a button per problem (listed straight away for a few, or for a search), a page at a time. */
 function PlannerBoard({
   plans,
+  shownPlans,
+  modes,
   usable,
   settings,
   bandwidth,
@@ -724,9 +914,13 @@ function PlannerBoard({
   onTry,
   open,
   setOpen,
-  allOpen,
+  listMatches,
 }: {
+  /** Every Mode's result: an Emitter's numbers are over all its Modes. */
   plans: ModePlan[];
+  /** Those the search and filters keep: they say which Emitters show, and which Modes a search lists. */
+  shownPlans: ModePlan[];
+  modes: PlannerMode[];
   usable: PlannerDwell[];
   settings: PlannerSettings;
   bandwidth: number;
@@ -735,8 +929,8 @@ function PlannerBoard({
   /** The Emitters opened. */
   open: Set<string>;
   setOpen: (f: (o: Set<string>) => Set<string>) => void;
-  /** Every Emitter open (a search). */
-  allOpen: boolean;
+  /** A search or filter: every Emitter shown is open, its matching Modes listed. */
+  listMatches: boolean;
 }) {
   const [shownCount, setShownCount] = useState<Map<string, number>>(new Map());
   // Each Emitter's "what it means, how to raise it": open or not, and for which of its Modes.
@@ -745,27 +939,78 @@ function PlannerBoard({
     setExplain((m) => new Map(m).set(p.mode.emitterId, { open: true, key: p.mode.key }));
     requestAnimationFrame(() => document.getElementById(`pb-explain-${p.mode.emitterId}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
   };
-  const [openedIssues, setOpenedIssues] = useState<Set<string>>(new Set());
-  const [foldedIssues, setFoldedIssues] = useState<Set<string>>(new Set());
-  const groups = useMemo(() => {
-    const out = new Map<string, { id: string; name: string; plans: ModePlan[] }>();
+  // The problems whose Modes are listed, per Emitter ("emitter:issue").
+  const [listed, setListed] = useState<Set<string>>(new Set());
+  const byEmitter = useMemo(() => {
+    const out = new Map<string, { id: string; name: string; plans: ModePlan[]; modes: PlannerMode[]; shown: ModePlan[] }>();
     for (const p of plans) {
-      const g = out.get(p.mode.emitterId) ?? { id: p.mode.emitterId, name: p.mode.emitterName, plans: [] };
+      const g = out.get(p.mode.emitterId) ?? { id: p.mode.emitterId, name: p.mode.emitterName, plans: [], modes: [], shown: [] };
       g.plans.push(p);
       out.set(p.mode.emitterId, g);
     }
-    // Plans come problems first: each group's first is its worst; the groups in that order too.
+    for (const m of modes) out.get(m.emitterId)?.modes.push(m);
+    for (const p of shownPlans) out.get(p.mode.emitterId)?.shown.push(p);
+    // Plans come problems first: each Emitter's first is its worst; the Emitters in that order too.
     return [...out.values()];
-  }, [plans]);
-  if (!groups.length) return <p className="hint-text">No Modes match.</p>;
+  }, [plans, shownPlans, modes]);
+  const groups = byEmitter.filter((g) => g.shown.length);
+  if (!groups.length) return <p className="hint-text">No Emitter or Mode matches.</p>;
+
+  const table = (key: string, items: ModePlan[]) => {
+    const n = shownCount.get(key) ?? PAGE;
+    return (
+      <>
+        <div className="pb-mode-table-wrap">
+          <table className="data-table pb-mode-table">
+            <colgroup>
+              <col className="pb-col-mode" />
+              <col className="pb-col-rf" />
+              <col className="pb-col-poi" />
+              <col className="pb-col-typ" />
+              <col />
+              <col className="pb-col-est" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Mode</th>
+                <th>RF</th>
+                <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}`}>
+                  POI
+                </th>
+                <th className="num" title="Half the starting moments get a track by then">
+                  Typically
+                </th>
+                <th>What to do</th>
+                <th aria-label="Estimate" />
+              </tr>
+            </thead>
+            <tbody>
+              {items.slice(0, n).map((p) => (
+                <ModeRow key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onExplain={explainMode} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {items.length > n && (
+          <button type="button" className="button secondary small pb-more" onClick={() => setShownCount((m) => new Map(m).set(key, n + PAGE))}>
+            Show {Math.min(PAGE, items.length - n)} more ({items.length - n} left, worst first)
+          </button>
+        )}
+      </>
+    );
+  };
+
   return (
     <div className="pb" role="list" aria-label="Emitters">
       {groups.map((g) => {
         const worst = g.plans[0];
-        const isOpen = allOpen || open.has(g.id);
+        const isOpen = listMatches || open.has(g.id);
+        const sc = scorePlans(g.plans);
         const counts = new Map<Issue, number>();
         for (const p of g.plans) counts.set(p.issue, (counts.get(p.issue) ?? 0) + 1);
         const estimates = g.plans.filter((p) => p.assumed.length > 0);
+        const kinds = (Object.keys(ISSUE) as Issue[]).filter((k) => counts.get(k));
+        const few = g.plans.length <= FEW_MODES;
         return (
           <section key={g.id} className={`pb-emitter${isOpen ? " open" : ""}`} role="listitem" aria-label={`Emitter ${g.name}`}>
             <button
@@ -784,19 +1029,19 @@ function PlannerBoard({
               <span className="pb-twist">{isOpen ? "▾" : "▸"}</span>
               <span className="pb-name">
                 <strong>{g.name}</strong>
-                <span className="hint-text">
-                  {g.plans.length} Mode{g.plans.length === 1 ? "" : "s"}
+                <span className="hint-text" title="Its Modes tracked within the time allowed from 90% or more of starting moments">
+                  {sc.good === sc.n ? `${sc.n} Mode${sc.n === 1 ? "" : "s"}, all at 90%+` : `${sc.good} of ${sc.n} Modes at 90%+`}
                 </span>
               </span>
               <span className="pb-issues">
-                {(Object.keys(ISSUE) as Issue[])
-                  .filter((k) => counts.get(k) && k !== "ok")
+                {kinds
+                  .filter((k) => k !== "ok")
                   .map((k) => (
                     <span key={k} className={`planner-issue ${ISSUE[k].tone}`}>
                       {counts.get(k)} {ISSUE[k].label.toLowerCase()}
                     </span>
                   ))}
-                {!counts.has("not_covered") && [...counts.keys()].every((k) => k === "ok") && <span className="planner-issue good">all OK</span>}
+                {kinds.every((k) => k === "ok") && <span className="planner-issue good">all OK</span>}
                 {estimates.length > 0 && (
                   <span
                     className="planner-issue warn"
@@ -811,11 +1056,15 @@ function PlannerBoard({
               </span>
               <span className="pb-score">
                 <strong className={`pb-pct ${tone(worst.pConfirm)}`}>{pct(worst.pConfirm)}</strong>
-                <span className="hint-text"> POI · {Number.isFinite(worst.medianTrackMs) ? `typically ${ms(worst.medianTrackMs)}` : "typically never"}</span>
+                <span className="hint-text"> worst POI · {Number.isFinite(worst.medianTrackMs) ? `typically ${ms(worst.medianTrackMs)}` : "typically never"}</span>
               </span>
             </button>
             {isOpen && (
               <div className="pb-modes">
+                <div className="pb-emitter-top">
+                  <EmitterWords name={g.name} plans={g.plans} usable={usable} settings={settings} cycle={cycle} bandwidth={bandwidth} />
+                  <EmitterRaise plans={g.plans} modes={g.modes} usable={usable} bandwidth={bandwidth} settings={settings} onTry={onTry} auto={!listMatches && open.size <= 3} />
+                </div>
                 <EmitterExplain
                   id={g.id}
                   plans={g.plans}
@@ -827,83 +1076,55 @@ function PlannerBoard({
                   state={explain.get(g.id) ?? { open: false, key: null }}
                   setState={(x) => setExplain((m) => new Map(m).set(g.id, x))}
                 />
-                {(Object.keys(ISSUE) as Issue[])
-                  .filter((k) => counts.get(k))
-                  .map((k, gi, kinds) => {
-                    const key = `${g.id}:${k}`;
-                    const items = g.plans.filter((p) => p.issue === k);
-                    // Very many Modes: only the worst kind open to start with. Otherwise all of them.
-                    const folded = foldedIssues.has(key) || (gi > 0 && g.plans.length > 4 * PAGE && !openedIssues.has(key));
-                    // At most EMITTER_FIRST Modes drawn to start with, across its problems (worst first): a page of hundreds is slow.
-                    const before = kinds.slice(0, gi).reduce((t, kk) => t + Math.min(g.plans.filter((p) => p.issue === kk).length, shownCount.get(`${g.id}:${kk}`) ?? EMITTER_FIRST), 0);
-                    const n = shownCount.get(key) ?? Math.max(0, EMITTER_FIRST - before);
-                    return (
-                      <div key={k} className="pb-issue-group">
-                        <button
-                          type="button"
-                          className="pb-issue-head"
-                          aria-expanded={!folded}
-                          onClick={() => {
-                            if (folded) {
-                              setOpenedIssues((x) => new Set(x).add(key));
-                              setFoldedIssues((x) => {
+                {listMatches ? (
+                  <div className="pb-issue-group">
+                    <p className="hint-text pb-matching">
+                      {g.shown.length} of its {g.plans.length} Modes match:
+                    </p>
+                    {table(`${g.id}:match`, g.shown)}
+                  </div>
+                ) : few ? (
+                  <div className="pb-issue-group">{table(`${g.id}:all`, g.plans)}</div>
+                ) : (
+                  <>
+                    <div className="pb-mode-chips" role="group" aria-label={`${g.name}'s Modes`}>
+                      <span className="hint-text">Its Modes:</span>
+                      {kinds.map((k) => {
+                        const key = `${g.id}:${k}`;
+                        const on = listed.has(key);
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            className={`planner-issue ${ISSUE[k].tone} planner-filter${on ? " active" : ""}`}
+                            aria-pressed={on}
+                            title={on ? "Hide them" : "List them, worst first"}
+                            onClick={() =>
+                              setListed((x) => {
                                 const y = new Set(x);
-                                y.delete(key);
+                                if (on) y.delete(key);
+                                else y.add(key);
                                 return y;
-                              });
-                            } else setFoldedIssues((x) => new Set(x).add(key));
-                          }}
-                        >
-                          <span className="pb-twist">{folded ? "▸" : "▾"}</span>
-                          <span className={`planner-issue ${ISSUE[k].tone}`}>{ISSUE[k].label}</span>
-                          <span>
-                            {items.length} Mode{items.length === 1 ? "" : "s"}
-                          </span>
-                          {k === "not_covered" && <span className="hint-text pb-issue-sum">no dwell reaches {mergedRanges(items.map((p) => p.mode.rf))}</span>}
-                        </button>
-                        {!folded && (
-                          <>
-                            <div className="pb-mode-table-wrap">
-                              <table className="data-table pb-mode-table">
-                                <colgroup>
-                                  <col className="pb-col-mode" />
-                                  <col className="pb-col-rf" />
-                                  <col className="pb-col-poi" />
-                                  <col className="pb-col-typ" />
-                                  <col />
-                                  <col className="pb-col-est" />
-                                </colgroup>
-                                <thead>
-                                  <tr>
-                                    <th>Mode</th>
-                                    <th>RF</th>
-                                    <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}`}>
-                                      POI
-                                    </th>
-                                    <th className="num" title="Half the starting moments get a track by then">
-                                      Typically
-                                    </th>
-                                    <th>What to do</th>
-                                    <th aria-label="Estimate" />
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {items.slice(0, n).map((p) => (
-                                    <ModeRow key={p.mode.key} p={p} usable={usable} settings={settings} bandwidth={bandwidth} cycle={cycle} onExplain={explainMode} />
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                            {items.length > n && (
-                              <button type="button" className="button secondary small pb-more" onClick={() => setShownCount((m) => new Map(m).set(key, n + PAGE))}>
-                                Show {Math.min(PAGE, items.length - n)} {n ? "more " : ""}({items.length - n} {n ? "left" : "here"}, worst first)
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
+                              })
+                            }
+                          >
+                            {counts.get(k)} {ISSUE[k].label.toLowerCase()}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {kinds
+                      .filter((k) => listed.has(`${g.id}:${k}`))
+                      .map((k) => (
+                        <div key={k} className="pb-issue-group">
+                          <h5 className="pb-issue-title">
+                            <span className={`planner-issue ${ISSUE[k].tone}`}>{ISSUE[k].label}</span> {counts.get(k)} Mode{counts.get(k) === 1 ? "" : "s"}
+                          </h5>
+                          {table(`${g.id}:${k}`, g.plans.filter((p) => p.issue === k))}
+                        </div>
+                      ))}
+                  </>
+                )}
               </div>
             )}
           </section>
@@ -1482,13 +1703,15 @@ export function DwellPlanner({
   const [issueFilter, setIssueFilter] = useState<Issue | null>(null);
   const [onlyEstimates, setOnlyEstimates] = useState(false);
   const [openEmitters, setOpenEmitters] = useState<Set<string>>(new Set());
-  const deferredDwells = useDeferredValue(dwells);
+  // The dwells by their values: the editor hands a new list every time it draws, and replaying hundreds of Modes for
+  // nothing is what made big Platforms crawl.
+  const dwellsKey = dwells.map((d) => `${d.freq_mhz},${d.dwell_time_ms},${d.collect_time_ms}`).join(";");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sameDwells = useMemo(() => dwells, [dwellsKey]);
+  const deferredDwells = useDeferredValue(sameDwells);
   const deferredSettings = useDeferredValue(settings);
   const usable = useMemo(() => deferredDwells.filter((d) => d.freq_mhz > 0 && d.dwell_time_ms > 0), [deferredDwells]);
-  const plans = useMemo(
-    () => (modes ? plan(modes, usable, bandwidth, deferredSettings) : undefined),
-    [modes, usable, bandwidth, deferredSettings],
-  );
+  const { plans, busy } = usePlans(modes, usable, bandwidth, deferredSettings);
 
   useEffect(() => {
     if (!onSummary) return;
@@ -1546,6 +1769,7 @@ export function DwellPlanner({
       (!q || p.mode.modeName.toLowerCase().includes(q) || p.mode.emitterName.toLowerCase().includes(q)),
   );
   const emitterIds = [...new Set(shown.map((p) => p.mode.emitterId))];
+  const emitterCount = new Set((plans ?? []).map((p) => p.mode.emitterId)).size;
   const estimateCount = (plans ?? []).filter((p) => p.assumed.length > 0).length;
   const filtering = !!(q || issueFilter || onlyEstimates || onlyProblems);
 
@@ -1603,7 +1827,9 @@ export function DwellPlanner({
       </div>
 
       {!plans ? (
-        <p className="hint-text">Reading the Platforms&apos; Emitters…</p>
+        <p className="hint-text" role="status">
+          {modes ? `Working out ${modes.length} Mode${modes.length === 1 ? "" : "s"}…` : "Reading the Platforms\u2019 Emitters…"}
+        </p>
       ) : plans.length === 0 ? (
         <p className="hint-text">The Platforms pin no Emitters with Modes yet.</p>
       ) : (
@@ -1612,8 +1838,13 @@ export function DwellPlanner({
             <span className="dwell-cycle" title="One pass through all the dwells: how often each band comes round">
               Cycle {ms(cycle)}
             </span>
+            {busy && (
+              <span className="planner-busy" role="status">
+                Working it out again…
+              </span>
+            )}
             <span>
-              {plans.length} Mode{plans.length === 1 ? "" : "s"}:
+              {emitterCount} Emitter{emitterCount === 1 ? "" : "s"}, {plans.length} Mode{plans.length === 1 ? "" : "s"}:
             </span>
             {(Object.keys(ISSUE) as Issue[])
               .filter((k) => counts.get(k))
@@ -1694,10 +1925,10 @@ export function DwellPlanner({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button type="button" className="button secondary small" disabled={!!q || !!issueFilter} onClick={() => setOpenEmitters(new Set(emitterIds))}>
+            <button type="button" className="button secondary small" disabled={filtering} onClick={() => setOpenEmitters(new Set(emitterIds))}>
               Open all
             </button>
-            <button type="button" className="button secondary small" disabled={!!q || !!issueFilter} onClick={() => setOpenEmitters(new Set())}>
+            <button type="button" className="button secondary small" disabled={filtering} onClick={() => setOpenEmitters(new Set())}>
               Close all
             </button>
             {filtering && (
@@ -1719,7 +1950,9 @@ export function DwellPlanner({
             )}
           </div>
           <PlannerBoard
-            plans={shown}
+            plans={plans}
+            shownPlans={shown}
+            modes={modes ?? []}
             usable={usable}
             settings={settings}
             bandwidth={bandwidth}
@@ -1727,7 +1960,7 @@ export function DwellPlanner({
             onTry={canEdit ? apply : undefined}
             open={openEmitters}
             setOpen={setOpenEmitters}
-            allOpen={!!q || !!issueFilter}
+            listMatches={filtering}
           />
           <details className="planner-model">
             <summary>How it works it out</summary>

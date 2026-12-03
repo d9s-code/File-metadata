@@ -453,3 +453,65 @@ button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0
 .pb-emitter-scan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; }
 .pb-emitter-scan-head .link-button { font-weight: 600; }
 .pb-emitter-scan-head select { max-width: 22rem; }
+
+/* The planner working out hundreds of Modes again, in the background. */
+.planner-busy {
+  color: var(--muted);
+  font-size: 0.85em;
+  animation: planner-busy-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes planner-busy-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .planner-busy { animation: none; }
+}
+
+/* An opened Emitter: its result in plain words beside the ways to raise it, then its Modes behind their problems. */
+.pb-emitter-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+@media (max-width: 900px) {
+  .pb-emitter-top { grid-template-columns: 1fr; }
+}
+.pb-words {
+  border: 1px solid var(--border-subtle, var(--border));
+  border-radius: 6px;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.pb-words p { margin: 0; }
+.pb-words h4,
+.pb-raise h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pb-words-list {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.3rem;
+}
+.pb-mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0.4rem;
+}
+.pb-issue-title {
+  margin: 0.6rem 0 0.3rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.pb-matching {
+  margin: 0.5rem 0 0.3rem;
+}

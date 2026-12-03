@@ -408,3 +408,40 @@ describe("POI that isn't 0% for want of sampling or data", () => {
     expect(p.averaged).toBe(false);
   });
 });
+
+describe("the same Mode across RF bands", () => {
+  it("is played once, with the same result as playing each", () => {
+    const modes: PlannerMode[] = [];
+    for (let i = 0; i < 40; i++)
+      modes.push(
+        mode({
+          key: `m${i}`,
+          modeName: `M${i}`,
+          rf: [2900 + (i % 8) * 50, 2910 + (i % 8) * 50],
+          longestIntervalUs: i % 2 ? 500 : 1000,
+          scanS: [2, 2.1],
+          scanFrom: "group",
+          confirmationQuantity: 2,
+        }),
+      );
+    const dwells = [dwell(2900, 100), dwell(3100, 150), dwell(3300, 50)];
+    const S2 = { ...S, scanWobblePct: 1 };
+    const fast = new Map(plan(modes, dwells, 100, S2).map((p) => [p.mode.key, p]));
+    for (const m of modes) {
+      const one = planMode(m, dwells, 100, S2);
+      const p = fast.get(m.key)!;
+      expect(p.mode.modeName).toBe(m.modeName);
+      expect(p.mode.rf).toEqual(m.rf);
+      expect([p.issue, p.pConfirm, p.pWithin, p.medianMs, p.medianTrackMs, p.coverage]).toEqual([one.issue, one.pConfirm, one.pWithin, one.medianMs, one.medianTrackMs, one.coverage]);
+    }
+  });
+});
+
+describe("dwells for RF nothing reaches, close together", () => {
+  it("share one dwell when they fit in one band", () => {
+    const modes = [9020, 9021, 9025, 9029].map((f, i) => mode({ key: `k${i}`, modeName: `M${i}`, rf: [f, f] }));
+    const plans = modes.map((m) => planMode(m, [dwell(3000, 100)], 200, S));
+    const added = addForUncovered([dwell(3000, 100)], plans, 200, S);
+    expect(added.map((d) => d.freq_mhz)).toEqual([3000, 9024.5]);
+  });
+});

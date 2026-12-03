@@ -1452,12 +1452,16 @@ export function HelpPage() {
             <strong>scan-on-scan</strong>: how far the receiver&apos;s looks slide along its scan each time round
             (&ldquo;slides 100 ms/scan&rdquo;) — ⚠ when that&apos;s too little to try every part of the scan in time, or
             nothing (&ldquo;in step&rdquo;). It&apos;s shown <strong>one line per Emitter</strong> — its worst Mode&apos;s chance as
-            a bar — folded until you open it; then its Modes, grouped by problem, each as the four steps of an intercept:{" "}
+            a bar, and how many of its Modes are tracked in time (POI 90% or more) — folded until you open it. Opened, it starts with the
+            Emitter: <strong>in plain words</strong> (how many of its Modes are tracked in time, its worst, what&apos;s wrong where) and{" "}
+            <strong>how to raise it</strong> (changes tried on all its Modes, each with <strong>Try it</strong>). Its Modes stay hidden behind a
+            button per problem (&ldquo;12 not reached&rdquo;), 25 at a time — a few are listed straight away, and a search lists the ones that
+            match. A Mode is shown as the four steps of an intercept:{" "}
             <strong>① Heard</strong> (do the dwells reach its RF?), <strong>② Long enough</strong> (is a look long enough for the
             pulses?), <strong>③ Back on its band</strong> (how often we listen on its band — only the dwells there count — while
             its beam is on us), <strong>④ Result</strong> — its <strong>POI</strong>: the chance of a <strong>track</strong> within the time allowed, a track being its{" "}
             <em>confirmation quantity</em> of intercepts, each enough good pulses to match the library — and how long it typically takes.
-            Big Emitters show 25 Modes at a time; the time allowed goes from 1 s up to 5 min. <strong>▸ What it means, how to raise it</strong>{" "}
+            The planner works in the background, so even 500+ Modes don&apos;t freeze the page; the time allowed goes from 1 s up to 5 min. <strong>▸ What it means, how to raise it</strong>{" "}
             says its POI <strong>in plain words</strong> and why it is what it is, lists changes worked out to raise it (each with{" "}
             <strong>Try it</strong>, which changes the unsaved dwells), and plays it out: its beam sweeping
             past the Platform beside our dwell cycle going round, the intercepts as they happen, the{" "}

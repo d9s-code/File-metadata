@@ -1408,3 +1408,43 @@ test("Operational mode: a jittered PRI (µs and %), not checked against the Mode
   expect(await api<unknown[]>(page, "GET", `/mdfs/${mdf.id}/links`)).toEqual([]);
   await removeEmitter(page, e.id);
 });
+
+test("Planner by Emitter: one with many Modes opens to its result in plain words and ways to raise it; its Modes wait behind their problems, 25 at a time", async ({ page }) => {
+  const n = Date.now();
+  const name = `E2E Many ${n}`;
+  const e = await api<{ id: string }>(page, "POST", "/emitters", { name });
+  const g = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/ew-groups`, { name: "G", scan_min: 2, scan_max: 2 });
+  const s = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/sources`, { name: "S", source_date: "2026-01-01" });
+  // 30 Modes: 20 the dwell reaches, 10 it doesn't.
+  for (let i = 0; i < 30; i++)
+    await api(page, "POST", `/ew-groups/${g.id}/modes`, {
+      source_id: s.id,
+      name: `Many ${i}`,
+      pri_type: "fixed",
+      line: { ...FIXED_LINE, rf_min_mhz: i < 20 ? 3000 : 9000 + i, rf_max_mhz: i < 20 ? 3000 : 9000 + i },
+    });
+  const v = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/versions`, { change_summary: "v1" });
+  const p = await api<{ id: string }>(page, "POST", "/platforms", { name: `E2E Many Platform ${n}` });
+  await api(page, "POST", `/platforms/${p.id}/links`, { emitter_id: e.id, emitter_version_id: v.id });
+  const st = await api<{ id: string }>(page, "POST", "/dwell-strategies", { name: `E2E Many ${n}`, platform_ids: [p.id] });
+  await api(page, "PATCH", `/dwell-strategies/${st.id}`, { bandwidth_mhz: 200, dwells: [{ freq_mhz: 3000, dwell_time_ms: 100, collect_time_ms: 50 }], save_version: true });
+  await page.goto(`/dwells/strategies/${st.id}`);
+  const planner = page.getByRole("region", { name: "Planner" });
+  await expect(planner).toContainText("1 Emitter, 30 Modes");
+  const em = planner.getByRole("listitem", { name: `Emitter ${name}` });
+  await expect(em.locator(".pb-head")).toContainText("of 30 Modes at 90%+");
+  await em.locator(".pb-head").click();
+  // Its result first: in plain words, and changes tried on all its Modes.
+  await expect(em).toContainText("In plain words");
+  await expect(em.locator(".pb-words")).toContainText("no dwell reaches");
+  await expect(em.locator(".pb-raise")).toContainText(/Add a dwell for its RF no dwell reaches|Add \d+ dwells for its RF no dwell reaches/, { timeout: 30000 });
+  await expect(em.locator(".pb-raise")).toContainText("of 30 Modes at 90%+");
+  // No Mode listed until one of its problems is picked.
+  await expect(em.locator(".pb-row")).toHaveCount(0);
+  await em.getByRole("group", { name: `${name}'s Modes` }).getByRole("button", { name: "10 not reached" }).click();
+  await expect(em.locator(".pb-row")).toHaveCount(10);
+  // A search lists the Modes that match, under their Emitter.
+  await planner.getByLabel("Find an Emitter or Mode").fill("Many 1");
+  await expect(em).toContainText("of its 30 Modes match");
+  await removeEmitter(page, e.id);
+});
