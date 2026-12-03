@@ -187,9 +187,29 @@ export const modesApi = {
       derived_from_test_record_id?: string;
     },
   ) => api.post<{ created: Mode[]; skipped: string[] }>(`/emitters/${emitterId}/modes/add-parameter`, input),
+  /** Sets of Modes that are the same Mode across RF ranges / PW values, not merged yet. */
+  mergeSuggestions: (emitterId: string) => api.get<ModeMergeSuggestion[]>(`/emitters/${emitterId}/modes/merge-suggestions`),
+  /** Each list of Modes becomes one Mode across their RF / PW — all or none. */
+  merge: (emitterId: string, groups: string[][]) =>
+    api.post<ModeMergeResult>(`/emitters/${emitterId}/modes/merge`, { groups }),
+  /** Takes these Modes out of the merged Mode they're in. */
+  unmerge: (emitterId: string, modeIds: string[]) =>
+    api.post<ModeMergeResult>(`/emitters/${emitterId}/modes/unmerge`, { mode_ids: modeIds }),
   /** All or none; each deleted Mode is kept whole in the Audit Log. */
   batchDelete: (emitterId: string, modeIds: string[]) =>
     api.post<{ deleted_mode_ids: string[]; count: number }>(`/emitters/${emitterId}/modes/batch-delete`, {
       mode_ids: modeIds,
     }),
 };
+
+export interface ModeMergeSuggestion {
+  mode_ids: string[];
+  names: string[];
+  rf_count: number;
+  pw_count: number;
+}
+
+export interface ModeMergeResult {
+  modes: { id: string; merge_group_id: string | null }[];
+  count: number;
+}

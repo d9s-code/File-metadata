@@ -59,6 +59,10 @@ def _date_or_none(value: str | None) -> date | None:
     return date.fromisoformat(value) if value else None
 
 
+def _uuid_or_none(value: str | None) -> uuid.UUID | None:
+    return uuid.UUID(value) if value else None
+
+
 def _num(value):
     return float(value) if value is not None else None
 
@@ -328,6 +332,7 @@ def _reconcile_modes(db: Session, group: EwGroup, *, mode_snaps: list[dict]) -> 
         mode.group_pulses = m_snap.get("group_pulses")
         mode.group_off_ms = _num(m_snap.get("group_off_ms"))
         mode.signal = m_snap.get("signal")
+        mode.merge_group_id = _uuid_or_none(m_snap.get("merge_group_id"))
         set_operational_modes(mode, [x for x in (_existing(db, OperationalMode, i) for i in operational_modes_of(m_snap)) if x])
         mode.extra_source_links = _extra_source_links(m_snap.get("extra_source_ids", []))
         if "generation_batch_id" in m_snap:
@@ -523,6 +528,7 @@ def build_forked_emitter(db: Session, *, source_snapshot: dict, new_name: str, c
                 group_pulses=m_snap.get("group_pulses"),
                 group_off_ms=_num(m_snap.get("group_off_ms")),
                 signal=m_snap.get("signal"),
+                merge_group_id=_uuid_or_none(m_snap.get("merge_group_id")),
             )
             set_operational_modes(new_mode, [operational_id_map[x] for x in operational_modes_of(m_snap) if x in operational_id_map])
             new_mode.extra_source_links = [

@@ -117,6 +117,28 @@ export function useBatchDeleteModes(emitterId: string) {
   });
 }
 
+/** Sets of the Emitter's Modes that are the same Mode across RF / PW, not merged yet. */
+export function useModeMergeSuggestions(emitterId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["modes", "merge-suggestions", emitterId],
+    queryFn: () => modesApi.mergeSuggestions(emitterId),
+    enabled,
+  });
+}
+
+/** Merges (groups of Mode ids) or unmerges (Mode ids) — one Mode across several RF ranges / PW values. */
+export function useMergeModes(emitterId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { merge: string[][] } | { unmerge: string[] }) =>
+      "merge" in input ? modesApi.merge(emitterId, input.merge) : modesApi.unmerge(emitterId, input.unmerge),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["modes"] });
+      qc.invalidateQueries({ queryKey: emitterVersionsKey(emitterId) });
+    },
+  });
+}
+
 export function useDeleteMode(emitterId: string) {
   const qc = useQueryClient();
   return useMutation({

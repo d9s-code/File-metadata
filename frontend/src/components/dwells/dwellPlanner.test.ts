@@ -13,6 +13,8 @@ import {
   planMode,
   roundToCollects,
   uncoveredParts,
+  uncoveredOf,
+  mergePlannerModes,
   wholeCollects,
   type PlannerDwell,
   type PlannerMode,
@@ -406,5 +408,52 @@ describe("POI that isn't 0% for want of sampling or data", () => {
     const p = planMode(M({ scanS: [6, 6], scanFrom: "mode", beamwidthDeg: 3 }), tenDwells, 500, minute);
     expect(p.assumed).toEqual([]);
     expect(p.averaged).toBe(false);
+  });
+});
+
+describe("merged Modes (the same Mode across several RF ranges)", () => {
+  const bands: [number, number][] = [
+    [2900, 2910],
+    [3500, 3510],
+  ];
+  const merged = mode({ rf: [2900, 3510], rfBands: bands, mergedCount: 2 });
+  const bw = 20;
+
+  it("needs every one of its ranges reached — the gap between them doesn't count", () => {
+    const one = planMode(merged, [dwell(2905, 100)], bw, S);
+    expect(one.coverage).toBeCloseTo(0.5);
+    expect(one.issue).toBe("partly_covered");
+    expect(uncoveredOf(merged, [dwell(2905, 100)], bw)).toEqual([{ lo: 3500, hi: 3510 }]);
+    const both = planMode(merged, [dwell(2905, 100), dwell(3505, 100)], bw, S);
+    expect(both.coverage).toBeCloseTo(1);
+    expect(both.issue).toBe("ok");
+    // As the two Modes it stands for, each on its own: the same POI on average.
+    const apart = bands.map((rf) => planMode(mode({ rf }), [dwell(2905, 100), dwell(3505, 100)], bw, S).pConfirm);
+    expect(both.pConfirm).toBeCloseTo((apart[0] + apart[1]) / 2);
+  });
+
+  it("adds dwells only on the range no dwell reaches, not across the gap", () => {
+    const plans = plan([merged], [dwell(2905, 100)], bw, S);
+    const added = addForUncovered([dwell(2905, 100)], plans, bw, S).slice(1);
+    expect(added.length).toBe(1);
+    expect(added[0].freq_mhz).toBeGreaterThanOrEqual(3500);
+    expect(added[0].freq_mhz).toBeLessThanOrEqual(3520);
+  });
+
+  it("plays the members of a merge as one Mode, the rest as they are", () => {
+    const list = mergePlannerModes(
+      [
+        { mode: mode({ key: "a", modeName: "M1 RF1", rf: [2900, 2910] }), mergeGroup: "g" },
+        { mode: mode({ key: "x", modeName: "Other" }), mergeGroup: null },
+        { mode: mode({ key: "b", modeName: "M1 RF2", rf: [3500, 3510] }), mergeGroup: "g" },
+        { mode: mode({ key: "c", modeName: "Lone", rf: [100, 110] }), mergeGroup: "h" },
+      ],
+      (names) => names[0].split(" ")[0],
+    );
+    expect(list.map((m) => m.modeName)).toEqual(["M1", "Other", "Lone"]);
+    expect(list[0].rfBands).toEqual(bands);
+    expect(list[0].rf).toEqual([2900, 3510]);
+    expect(list[0].mergedCount).toBe(2);
+    expect(list[2].rfBands).toBeUndefined();
   });
 });

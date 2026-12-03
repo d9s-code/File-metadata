@@ -263,35 +263,86 @@ export function spanText([lo, hi]: Span, unit = ""): string {
   return lo === hi ? `${lo}${u}` : `${lo}–${hi}${u}`;
 }
 
-export type DisplayRow = { type: "mode"; mode: Mode } | { type: "batch"; batchId: string; modes: Mode[] };
+export type DisplayRow =
+  | { type: "mode"; mode: Mode }
+  | { type: "batch"; batchId: string; modes: Mode[] }
+  /** Modes merged into one: the same Mode across several RF ranges / PW values. */
+  | { type: "merged"; groupId: string; modes: Mode[] };
 
-/** Groups a (already sorted/filtered) Modes list for display — when
- * `collapseBatches` is true, every generation batch with 2+ Modes in the
- * list becomes a single "batch" row (in the position of its first member,
- * carrying every member regardless of where the others land in sort order)
- * instead of N individual rows; a lone Mode from a batch, or any Mode with
- * no batch, renders normally. */
+/** Groups a (already sorted/filtered) Modes list for display. Modes merged
+ * into one (2+ of them sharing a merge_group_id in the list) are always one
+ * "merged" row. Then, when `collapseBatches` is true, every generation batch
+ * with 2+ of the rest becomes a single "batch" row. Either sits in the
+ * position of its first member, carrying every member regardless of where the
+ * others land in sort order; a lone Mode renders normally. */
 export function groupModesForDisplay(modes: Mode[], collapseBatches: boolean): DisplayRow[] {
-  if (!collapseBatches) return modes.map((mode) => ({ type: "mode", mode }));
-
-  const countByBatch = new Map<string, number>();
-  for (const m of modes) {
-    if (m.generation_batch_id) countByBatch.set(m.generation_batch_id, (countByBatch.get(m.generation_batch_id) ?? 0) + 1);
-  }
+  const countBy = (key: (m: Mode) => string | null | undefined, list: Mode[]) => {
+    const out = new Map<string, number>();
+    for (const m of list) {
+      const k = key(m);
+      if (k) out.set(k, (out.get(k) ?? 0) + 1);
+    }
+    return out;
+  };
+  const merged = countBy((m) => m.merge_group_id, modes);
+  const inMerged = (m: Mode) => !!m.merge_group_id && (merged.get(m.merge_group_id) ?? 0) >= 2;
+  const batches = collapseBatches ? countBy((m) => m.generation_batch_id, modes.filter((m) => !inMerged(m))) : new Map<string, number>();
 
   const rows: DisplayRow[] = [];
-  const emittedBatches = new Set<string>();
+  const emitted = new Set<string>();
   for (const m of modes) {
+    if (inMerged(m)) {
+      const groupId = m.merge_group_id!;
+      if (emitted.has(`m:${groupId}`)) continue;
+      emitted.add(`m:${groupId}`);
+      rows.push({ type: "merged", groupId, modes: modes.filter((mm) => mm.merge_group_id === groupId) });
+      continue;
+    }
     const batchId = m.generation_batch_id;
-    if (batchId && (countByBatch.get(batchId) ?? 0) >= 2) {
-      if (emittedBatches.has(batchId)) continue;
-      emittedBatches.add(batchId);
-      rows.push({ type: "batch", batchId, modes: modes.filter((mm) => mm.generation_batch_id === batchId) });
+    if (batchId && (batches.get(batchId) ?? 0) >= 2) {
+      if (emitted.has(`b:${batchId}`)) continue;
+      emitted.add(`b:${batchId}`);
+      rows.push({ type: "batch", batchId, modes: modes.filter((mm) => mm.generation_batch_id === batchId && !inMerged(mm)) });
     } else {
       rows.push({ type: "mode", mode: m });
     }
   }
   return rows;
+}
+
+/** A merged Mode's name: what its Modes' names start with ("M1 RF1", "M1 RF2" → "M1"),
+ * else the first's and how many more. */
+export function mergedName(names: string[]): string {
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0];
+  let prefix = names[0];
+  for (const n of names.slice(1)) {
+    let i = 0;
+    while (i < prefix.length && i < n.length && prefix[i] === n[i]) i++;
+    prefix = prefix.slice(0, i);
+  }
+  // Cut back to a whole word, then drop separators at the end.
+  if (!names.every((n) => n.length === prefix.length || /[\s_\-/|,.:(]/.test(n[prefix.length]) || /[\s_\-/|,.:(]$/.test(prefix)))
+    prefix = prefix.replace(/[^\s_\-/|,.:(]*$/, "");
+  prefix = prefix.replace(/[\s_\-/|,.:(]+$/, "");
+  return prefix.length >= 2 ? prefix : `${names[0]} +${names.length - 1}`;
+}
+
+/** The different ranges among a merged Mode's members, low to high, each once ("2900–2950", "3000–3050"). */
+export function distinctRanges(ranges: { min: number | null | undefined; max: number | null | undefined }[]): [number, number][] {
+  const seen = new Map<string, [number, number]>();
+  for (const r of ranges) {
+    if (r.min == null || r.max == null) continue;
+    const lo = Math.min(r.min, r.max);
+    const hi = Math.max(r.min, r.max);
+    seen.set(`${lo}:${hi}`, [lo, hi]);
+  }
+  return [...seen.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
+/** Ranges as text: "2900–2950, 3000–3050" (a single value once). */
+export function rangesText(ranges: [number, number][]): string {
+  return ranges.map(([lo, hi]) => (lo === hi ? `${lo}` : `${lo}–${hi}`)).join(", ") || "—";
 }
 
 export function compareModes(

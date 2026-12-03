@@ -13,6 +13,8 @@
  *   sequence repeat. A CW Mode needs one collect.
  * - Its frequency is anywhere in its RF range (with its delta), so each part
  *   of that range counts by its width: a part no dwell reaches is never seen.
+ *   A merged Mode (the same Mode across several RF ranges) is in any one of
+ *   its ranges, each as likely: each range counts the same, by its parts.
  * - A Mode with a scan period illuminates the Platform once each scan, for
  *   its scan's illumination time (worked out from its pattern — see
  *   scans/scanPatterns), else its Emitter's, else (beamwidth ÷ 360°) of the
@@ -41,8 +43,13 @@ export interface PlannerMode {
   emitterName: string;
   modeName: string;
   priType: string;
-  /** RF range with its delta, MHz. */
+  /** RF range with its delta, MHz (a merged Mode: from its lowest band to its highest). */
   rf: [number, number];
+  /** A merged Mode — the same Mode across several RF ranges — each of its ranges (with its delta), MHz.
+   * It's in any one of them, each as likely: every one must be reached. Missing: just `rf`. */
+  rfBands?: [number, number][];
+  /** A merged Mode: how many Modes it stands for. */
+  mergedCount?: number;
   /** Longest gap between pulses, µs (null: CW, or not known). */
   longestIntervalUs: number | null;
   /** A stagger's longest frame time, µs. */
@@ -460,7 +467,32 @@ const groupScan = (m: PlannerMode) => m.scanFrom === "group";
  * reaching it, by width) — or, its RF spread (agile, hopping, swept, several
  * at once), one part every dwell reaching some of it sees a share of its
  * pulses in; and the share of its RF (or channels) reached. */
-function reach(m: PlannerMode, dwells: PlannerDwell[], bw: number) {
+interface Reach {
+  segs: { covering: number[]; width: number }[];
+  share: Map<number, number> | undefined;
+  coverage: number | null;
+  spread: boolean;
+}
+
+function reach(m: PlannerMode, dwells: PlannerDwell[], bw: number): Reach {
+  const bands = bandsOf(m);
+  if (bands.length > 1) {
+    // A merged Mode: each of its ranges played as that Mode, each counting the same.
+    const parts: Reach[] = bands.map((rf) => reach({ ...m, rf, rfBands: undefined }, dwells, bw));
+    const segs = parts.flatMap((r) => {
+      const total = r.segs.reduce((n, g) => n + g.width, 0) || 1;
+      return r.segs.map((g) => ({ covering: g.covering, width: g.width / total / parts.length }));
+    });
+    const spread = parts.some((r) => r.spread);
+    const coverage = spread ? parts.reduce((n, r) => n + (r.coverage ?? 0), 0) / parts.length : null;
+    let share: Map<number, number> | undefined;
+    if (spread) {
+      // Spread RF in each range: a dwell sees the share of its pulses there, in whichever range it is.
+      share = new Map();
+      for (const r of parts) for (const [i, f] of r.share ?? []) share.set(i, Math.max(share.get(i) ?? 0, f));
+    }
+    return { segs, share, coverage, spread };
+  }
   const rfb = m.rfBehaviour;
   if (!rfb || rfb.kind === "fixed") {
     const segs = segments(m.rf, dwells, bw);
@@ -862,7 +894,7 @@ export function addForUncovered(dwells: PlannerDwell[], plans: ModePlan[], bw: n
   const gaps: { lo: number; hi: number; need: number }[] = [];
   for (const p of plans) {
     if (p.coverage >= 1 - EPS) continue;
-    for (const g of uncoveredParts(p.mode.rf, dwells, bw)) gaps.push({ ...g, need: p.needMs });
+    for (const g of uncoveredOf(p.mode, dwells, bw)) gaps.push({ ...g, need: p.needMs });
   }
   gaps.sort((a, b) => a.lo - b.lo);
   // Overlapping gaps merged, keeping the longest need.
@@ -885,6 +917,53 @@ export function addForUncovered(dwells: PlannerDwell[], plans: ModePlan[], bw: n
     }
   }
   return [...dwells, ...added];
+}
+
+/** A Mode's RF ranges: a merged Mode's each, else its one. */
+export function bandsOf(m: PlannerMode): [number, number][] {
+  return m.rfBands?.length ? m.rfBands : [m.rf];
+}
+
+/** Modes merged in their Emitter (the same Mode across several RF ranges) as one
+ * Mode with each member's RF range, named for them all; the rest as they are.
+ * The members are the same but for RF and PW (the merge makes sure of it), so
+ * the first's PRI, scans and confirmation stand for all of them. */
+export function mergePlannerModes(list: { mode: PlannerMode; mergeGroup?: string | null }[], nameOf: (names: string[]) => string): PlannerMode[] {
+  const groups = new Map<string, PlannerMode[]>();
+  for (const { mode, mergeGroup } of list) {
+    if (!mergeGroup) continue;
+    const k = `${mode.emitterId}:${mergeGroup}`;
+    groups.set(k, [...(groups.get(k) ?? []), mode]);
+  }
+  const out: PlannerMode[] = [];
+  const done = new Set<string>();
+  for (const { mode, mergeGroup } of list) {
+    const k = mergeGroup ? `${mode.emitterId}:${mergeGroup}` : null;
+    const members = k ? groups.get(k)! : [];
+    if (!k || members.length < 2) {
+      out.push(mode);
+      continue;
+    }
+    if (done.has(k)) continue;
+    done.add(k);
+    const seen = new Map<string, [number, number]>();
+    for (const m of members) for (const r of bandsOf(m)) seen.set(`${r[0]}:${r[1]}`, r);
+    const rfBands = [...seen.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = {
+      key: `${mode.emitterId}:merged:${mergeGroup}`,
+      modeName: nameOf(members.map((m) => m.modeName)),
+      rf: [Math.min(...rfBands.map((r) => r[0])), Math.max(...rfBands.map((r) => r[1]))] as [number, number],
+      rfBands,
+      mergedCount: members.length,
+    };
+    out.push({ ...mode, ...merged, otherScans: mode.otherScans?.map((o) => ({ ...o, ...merged })) });
+  }
+  return out;
+}
+
+/** The parts of a Mode's RF — each of a merged Mode's ranges — no dwell's band reaches. */
+export function uncoveredOf(m: PlannerMode, dwells: PlannerDwell[], bw: number): { lo: number; hi: number }[] {
+  return bandsOf(m).flatMap((rf) => uncoveredParts(rf, dwells, bw));
 }
 
 /** The parts of an RF range no dwell's band reaches. */

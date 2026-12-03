@@ -3,7 +3,8 @@ import { formatDate } from "../common/dates";
 import { DateInput } from "../common/DateInput";
 import { ApiRequestError } from "../../api/client";
 import type { EwGroup, Source } from "../../types/domain";
-import { useBatchDeleteModes, useDeleteMode, useEmitterModes } from "../../state/hooks/useModes";
+import { useBatchDeleteModes, useDeleteMode, useEmitterModes, useMergeModes } from "../../state/hooks/useModes";
+import { MergeModesDialog } from "./MergeModesDialog";
 import { useDeleteBatch, useEmitterBatches } from "../../state/hooks/useModeBatches";
 import { useConfirmDialog } from "../common/ConfirmDialog";
 import { ModesTable } from "./ModesTable";
@@ -82,6 +83,9 @@ export function ModesSection({
   const [showPrsImport, setShowPrsImport] = useState(false);
   const [showPrsUpdate, setShowPrsUpdate] = useState(false);
   const [addingValue, setAddingValue] = useState(false);
+  const [showMerge, setShowMerge] = useState(false);
+  const mergeModes = useMergeModes(emitterId);
+  const [mergeError, setMergeError] = useState<string | null>(null);
   const [showMoreFilters, setShowMoreFilters] = useSessionState(`modes.${emitterId}.showMoreFilters`, false);
   const [rfMin, setRfMin] = useSessionState(`modes.${emitterId}.rfMin`, "");
   const [rfMax, setRfMax] = useSessionState(`modes.${emitterId}.rfMax`, "");
@@ -246,6 +250,33 @@ export function ModesSection({
   }
 
   const selectedBatch = (batches ?? []).find((b) => b.id === batchFilter);
+  // Modes merged into one (2+ sharing a merge group): how many, into how many.
+  const mergeSizes = new Map<string, number>();
+  for (const m of modes ?? []) if (m.merge_group_id) mergeSizes.set(m.merge_group_id, (mergeSizes.get(m.merge_group_id) ?? 0) + 1);
+  const mergedGroups = [...mergeSizes.values()].filter((n) => n >= 2).length;
+  const mergedCount = [...mergeSizes.values()].filter((n) => n >= 2).reduce((a, b) => a + b, 0);
+  const selectedMerged = (modes ?? []).filter((m) => selected.has(m.id) && m.merge_group_id).map((m) => m.id);
+
+  /** Merges the ticked Modes into one (refused, with why, unless they're the same Mode across RF / PW). */
+  async function handleMergeSelected() {
+    setMergeError(null);
+    try {
+      await mergeModes.mutateAsync({ merge: [[...selected]] });
+      setSelected(new Set());
+    } catch (err) {
+      setMergeError(err instanceof ApiRequestError ? err.message : "Couldn't merge the Modes");
+    }
+  }
+
+  async function handleUnmerge(modeIds: string[]) {
+    setMergeError(null);
+    try {
+      await mergeModes.mutateAsync({ unmerge: modeIds });
+      setSelected(new Set());
+    } catch (err) {
+      setMergeError(err instanceof ApiRequestError ? err.message : "Couldn't unmerge the Modes");
+    }
+  }
 
   async function handleDeleteBatch() {
     if (!selectedBatch) return;
@@ -274,6 +305,7 @@ export function ModesSection({
           Modes{" "}
           <span className="hint-text section-count">
             {modes ? (sorted.length === modes.length ? modes.length : `${sorted.length} of ${modes.length} shown`) : ""}
+            {mergedCount > 0 && ` · ${mergedCount} merged into ${mergedGroups}`}
           </span>
         </h2>
         <RequireRole minimum="editor">
@@ -299,6 +331,14 @@ export function ModesSection({
                     onSelect: () => setAddingValue(true),
                     disabled: !hasSetup,
                     title: "Add one RF, PRI or PW value to every applicable combination of the other two among the Modes",
+                  },
+                  {
+                    label: "Merge the same Mode across RF / PW…",
+                    onSelect: () => setShowMerge(true),
+                    disabled: !canEdit,
+                    title: canEdit
+                      ? "Find Modes that are one Mode repeated over several RF ranges or PW values, and show each set as one Mode"
+                      : "Start editing this Emitter first",
                   },
                   {
                     label: "Import from PRS…",
@@ -415,6 +455,30 @@ export function ModesSection({
               </button>
               <button
                 className="button secondary"
+                disabled={!canEdit || selected.size < 2 || mergeModes.isPending}
+                title={
+                  !canEdit
+                    ? "Start editing this Emitter first"
+                    : selected.size < 2
+                      ? "Tick two or more Modes to merge"
+                      : "One Mode across the ticked Modes' RF ranges / PW values — they must be the same otherwise"
+                }
+                onClick={() => void handleMergeSelected()}
+              >
+                Merge into one
+              </button>
+              {selectedMerged.length > 0 && (
+                <button
+                  className="button secondary"
+                  disabled={!canEdit || mergeModes.isPending}
+                  title={canEdit ? "Each ticked merged Mode's Modes are their own Modes again" : "Start editing this Emitter first"}
+                  onClick={() => void handleUnmerge(selectedMerged)}
+                >
+                  Unmerge ({selectedMerged.length})
+                </button>
+              )}
+              <button
+                className="button secondary"
                 disabled={!canEdit}
                 title={
                   canEdit
@@ -438,6 +502,11 @@ export function ModesSection({
               </button>
             </div>
           </div>
+        )}
+        {mergeError && (
+          <p className="error-text" role="alert">
+            {mergeError}
+          </p>
         )}
         {showForm && canAddMode && (
           <ModeForm
@@ -552,6 +621,7 @@ export function ModesSection({
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
           onToggleSelectBatch={toggleSelectBatch}
+          onUnmerge={(ids) => void handleUnmerge(ids)}
           showEngineered={showEngineered}
         />
       ) : (
@@ -570,6 +640,7 @@ export function ModesSection({
         />
       )}
 
+      {showMerge && <MergeModesDialog emitterId={emitterId} onClose={() => setShowMerge(false)} />}
       {addingValue && <AddValueToModesDialog emitterId={emitterId} onClose={() => setAddingValue(false)} />}
       {showBatchEdit && (
         <BatchEditModal

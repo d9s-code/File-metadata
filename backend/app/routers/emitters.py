@@ -55,6 +55,10 @@ from app.schemas.mode import (
     ModeBatchEditRequest,
     ModeBatchEditResult,
     ModeGenerationBatchOut,
+    ModeMergeRequest,
+    ModeMergeResult,
+    ModeMergeSuggestion,
+    ModeUnmergeRequest,
     ModeOut,
 )
 from app.schemas.emitter_version import (
@@ -73,7 +77,7 @@ from app.services.emitter_diff_service import compute_emitter_diff
 from app.services.emitter_revert_service import build_forked_emitter, reconcile_emitter_to_snapshot
 from app.services.reconcile_audit import record_reconcile
 from app.services.emitter_summary_service import attach_emitter_summaries
-from app.services import mode_parameter_service
+from app.services import mode_group_service, mode_parameter_service
 from app.services.mode_batch_service import apply_batch_edit, plan_batch_edit
 from app.services.mode_test_status_service import attach_mode_extras
 from app.services.snapshots import build_emitter_snapshot
@@ -673,6 +677,61 @@ def batch_delete_modes(
         delete_mode_audited(db, user.id, mode)
     db.commit()
     return ModeBatchDeleteResult(deleted_mode_ids=[m.id for m in modes], count=len(modes))
+
+
+@router.get("/{emitter_id}/modes/merge-suggestions", response_model=list[ModeMergeSuggestion])
+def mode_merge_suggestions(
+    emitter_id: UUID,
+    db: Session = Depends(get_db),
+    _=Depends(require_role(Role.viewer)),
+) -> list[dict]:
+    """Sets of the Emitter's Modes that are the same Mode across RF ranges / PW
+    values and aren't merged yet — see mode_group_service."""
+    _get_emitter_or_404(db, emitter_id)
+    return mode_group_service.suggestions(db, emitter_id)
+
+
+def _merge_result(modes: list[Mode]) -> ModeMergeResult:
+    return ModeMergeResult(
+        modes=[{"id": str(m.id), "merge_group_id": str(m.merge_group_id) if m.merge_group_id else None} for m in modes],
+        count=len(modes),
+    )
+
+
+@router.post("/{emitter_id}/modes/merge", response_model=ModeMergeResult, dependencies=[Depends(verify_csrf)])
+def merge_modes(
+    emitter_id: UUID,
+    payload: ModeMergeRequest,
+    db: Session = Depends(get_db),
+    user=Depends(require_emitter_checkout()),
+) -> ModeMergeResult:
+    """Each list of Modes becomes one Mode across their RF ranges / PW values,
+    all or none (a 422 says why one can't be). Each keeps its own row, so the
+    export and matching are unchanged."""
+    _get_emitter_or_404(db, emitter_id)
+    try:
+        changed = mode_group_service.merge(db, emitter_id, payload.groups, user.id)
+    except mode_group_service.MergeGroupProblem as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    db.commit()
+    return _merge_result(changed)
+
+
+@router.post("/{emitter_id}/modes/unmerge", response_model=ModeMergeResult, dependencies=[Depends(verify_csrf)])
+def unmerge_modes(
+    emitter_id: UUID,
+    payload: ModeUnmergeRequest,
+    db: Session = Depends(get_db),
+    user=Depends(require_emitter_checkout()),
+) -> ModeMergeResult:
+    """Takes these Modes out of the merged Mode they're in."""
+    _get_emitter_or_404(db, emitter_id)
+    try:
+        changed = mode_group_service.unmerge(db, emitter_id, payload.mode_ids, user.id)
+    except mode_group_service.MergeGroupProblem as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    db.commit()
+    return _merge_result(changed)
 
 
 @router.post(

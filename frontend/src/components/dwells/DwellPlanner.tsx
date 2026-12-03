@@ -8,6 +8,7 @@ import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
 import { ScanAnimation } from "./ScanAnimation";
 import { DEFAULT_OPTIMIZE, optimizeSteps, type OptimizeResult } from "./dwellOptimizer";
+import { mergedName } from "../modes/modeFormat";
 import {
   PLANNER_SETTINGS_KEY,
   addForUncovered,
@@ -21,7 +22,9 @@ import {
   wholeCollects,
   plan,
   roundToCollects,
-  uncoveredParts,
+  bandsOf,
+  mergePlannerModes,
+  uncoveredOf,
   type Issue,
   type ModePlan,
   type PlannerDwell,
@@ -94,7 +97,7 @@ function usePlannerModes(platformIds: string[]): PlannerMode[] | undefined {
   });
   return useMemo(() => {
     if (platformIds.length === 0 || results.some((r) => !r.data)) return undefined;
-    const seen = new Map<string, PlannerMode>();
+    const seen = new Map<string, { mode: PlannerMode; mergeGroup: string | null }>();
     for (const r of results)
       for (const e of r.data ?? [])
         for (const m of e.modes) {
@@ -103,9 +106,10 @@ function usePlannerModes(platformIds: string[]): PlannerMode[] | undefined {
           // In each scan it can be in (its own, else each its operational modes give it): the planner counts the worst.
           const options = m.planner?.scans?.length ? m.planner.scans : [{ scan: m.planner?.scan ?? null, scan_from: m.planner?.scan_from ?? null, scan_from_operational: m.planner?.scan_from_operational ?? null }];
           const [first, ...rest] = options.map((o) => plannerMode(e, m, key, o.scan, o.scan_from, o.scan_from_operational));
-          seen.set(key, rest.length ? { ...first, otherScans: rest } : first);
+          seen.set(key, { mode: rest.length ? { ...first, otherScans: rest } : first, mergeGroup: m.merge_group_id ?? null });
         }
-    return [...seen.values()];
+    // Modes merged in their Emitter (the same Mode across RF ranges): one Mode, every range of it to reach.
+    return mergePlannerModes([...seen.values()], mergedName);
     // results' data is what matters; the array itself is new every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [platformIds.join(), ...results.map((r) => r.dataUpdatedAt)]);
@@ -155,6 +159,13 @@ const ms = (v: number | null) => {
 };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const mhz = (r: [number, number]) => (r[1] - r[0] < 1e-9 ? `${num(r[0])} MHz` : `${num(r[0])}–${num(r[1])} MHz`);
+/** A Mode's RF: its range, or a merged Mode's ranges ("6 ranges: 2900–2950, 3000–3050… MHz"). */
+const rfText = (m: PlannerMode) => {
+  const bands = bandsOf(m);
+  if (bands.length === 1) return mhz(bands[0]);
+  const shown = bands.slice(0, 3).map((r) => mhz(r).replace(" MHz", ""));
+  return `${bands.length} ranges: ${shown.join(", ")}${bands.length > 3 ? "…" : ""} MHz`;
+};
 
 const ISSUE: Record<Issue, { label: string; tone: string }> = {
   not_covered: { label: "Not reached", tone: "bad" },
@@ -171,7 +182,7 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
   const covering = p.covering.map((i) => dwells[i]);
   switch (p.issue) {
     case "not_covered":
-      return `No dwell reaches ${mhz(p.mode.rf)} — add one there.`;
+      return `No dwell reaches ${rfText(p.mode)} — add one there.`;
     case "too_short": {
       const longest = Math.max(...covering.map((d) => (s.within === "collect" ? d.collect_time_ms : d.dwell_time_ms)));
       return `The ${s.within === "collect" ? "collects" : "dwells"} reaching it are at most ${ms(longest)}; ${s.pulses} pulses take ${ms(p.needMs)} — make ${p.covering.length === 1 ? "it" : "them"} ${ms(p.recommendedMs)}.`;
@@ -181,7 +192,7 @@ function advice(p: ModePlan, dwells: PlannerDwell[], s: PlannerSettings, cycle: 
     case "synchronism":
       return `The ${ms(cycle)} cycle keeps missing its scan: from ${pct(p.lockedOut)} of starting moments it never gets a track. Change the cycle by a collect or so.`;
     case "partly_covered": {
-      const gaps = uncoveredParts(p.mode.rf, dwells, bw);
+      const gaps = uncoveredOf(p.mode, dwells, bw);
       return `The dwells reach ${pct(p.coverage)} of its RF${gaps.length ? ` — not ${gaps.slice(0, 2).map((g) => mhz([g.lo, g.hi])).join(", ")}${gaps.length > 2 ? "…" : ""}` : ""}.`;
     }
     case "slow":
@@ -352,7 +363,7 @@ function PoiExplain({
     .filter((x) => x.poi > p.pConfirm + 0.005);
 
   let why: React.ReactNode;
-  if (p.coverage === 0) why = <>No dwell reaches its RF ({mhz(p.mode.rf)}) — we never listen where it transmits.</>;
+  if (p.coverage === 0) why = <>No dwell reaches its RF ({rfText(p.mode)}) — we never listen where it transmits.</>;
   else if (p.issue === "too_short")
     why = (
       <>
@@ -507,7 +518,7 @@ function ModeSteps({
           : "good";
   const result = p.coverage === 0 ? "bad" : tone(p.pConfirm);
   const q = Math.max(1, p.mode.confirmationQuantity ?? 1);
-  const gaps = p.coverage > 0 && p.coverage < 1 ? uncoveredParts(p.mode.rf, usable, bandwidth) : [];
+  const gaps = p.coverage > 0 && p.coverage < 1 ? uncoveredOf(p.mode, usable, bandwidth) : [];
   const ill = illuminationNote(p, settings);
   const assumed = assumedText(p, settings);
   const scanText = p.illuminationMs == null ? "its beam is on us all the time" : `its beam is on us ${ms(p.illuminationMs)}${p.periodMs ? ` every ${ms(p.periodMs)}` : ""}`;
@@ -522,7 +533,7 @@ function ModeSteps({
         <Link to={`/emitters/${p.mode.emitterId}?tab=modes&mode=${encodeURIComponent(p.mode.modeName)}`} title="Open it in its Emitter">
           <strong>{p.mode.modeName}</strong>
         </Link>
-        <span className="mono">{mhz(p.mode.rf)}</span>
+        <span className="mono">{rfText(p.mode)}</span>
         {meta.length > 0 && <span className="hint-text">{meta.join(" · ")}</span>}
         {assumed.length > 0 && (
           <span
@@ -631,7 +642,9 @@ function ModeRow({
             <span className="pb-twist">{open ? "▾" : "▸"}</span> <strong>{p.mode.modeName}</strong>
           </button>
         </td>
-        <td className="mono pb-row-rf">{mhz(p.mode.rf)}</td>
+        <td className="mono pb-row-rf" title={bandsOf(p.mode).length > 1 ? `Merged — each of its RF ranges must be reached: ${bandsOf(p.mode).map((r) => mhz(r)).join(", ")}` : undefined}>
+          {bandsOf(p.mode).length > 1 ? `${bandsOf(p.mode).length} ranges ${num(p.mode.rf[0])}–${num(p.mode.rf[1])}` : mhz(p.mode.rf)}
+        </td>
         <td className="num">
           <strong className={`pb-pct ${p.coverage === 0 ? "bad" : tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
         </td>
@@ -784,7 +797,7 @@ function PlannerBoard({
                           <span>
                             {items.length} Mode{items.length === 1 ? "" : "s"}
                           </span>
-                          {k === "not_covered" && <span className="hint-text pb-issue-sum">no dwell reaches {mergedRanges(items.map((p) => p.mode.rf))}</span>}
+                          {k === "not_covered" && <span className="hint-text pb-issue-sum">no dwell reaches {mergedRanges(items.flatMap((p) => bandsOf(p.mode)))}</span>}
                         </button>
                         {!folded && (
                           <>

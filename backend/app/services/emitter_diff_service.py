@@ -80,6 +80,8 @@ MODE_FIELDS_NOT_COMPARED = frozenset(
         "line",
         "sort_order",
         "generation_batch_id",
+        # Compared as "merged with" (see _diff_mode).
+        "merge_group_id",
         "source_id",
         "source_name",
         "extra_source_ids",
@@ -497,6 +499,12 @@ def _diff_mode(
     old_signal, new_signal = signal_text(old.get("signal")), signal_text(new.get("signal"))
     if old_signal != new_signal:
         entries.append(_entry(scope, "Signal", "changed", old_value=old_signal, new_value=new_signal))
+    # Merged with other Modes (one Mode across their RF / PW), or taken apart.
+    old_merge, new_merge = old.get("merge_group_id"), new.get("merge_group_id")
+    if old_merge != new_merge:
+        said = lambda g: "Merged with other Modes" if g else "Not merged"  # noqa: E731
+        if bool(old_merge) or bool(new_merge):
+            entries.append(_entry(scope, "Merged", "changed", old_value=said(old_merge), new_value=said(new_merge)))
     labels, later = _every_field(MODE_FIELD_LABELS, MODE_FIELDS_NOT_COMPARED, old, new)
     _diff_fields(entries, scope, old, new, labels, MODE_FIELDS_ADDED_LATER | later, {"pri_type": PRI_TYPE_NAMES})
     old_ids, new_ids = _source_ids(old), _source_ids(new)

@@ -387,6 +387,9 @@ export interface Mode {
   /** Every operational mode it's transmitted in, in order (it can be in several). */
   operational_mode_ids?: string[];
   generation_batch_id: string | null;
+  /** Merged with the Emitter's other Modes that share it: one Mode across their RF ranges / PW values
+   * (each keeps its own line, so the export and matching see every band). */
+  merge_group_id?: string | null;
   created_at: string;
   updated_at: string;
   line: ModeLine | null;

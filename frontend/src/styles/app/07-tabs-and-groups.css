@@ -330,6 +330,21 @@ span.test-derived-badge {
   font-weight: 400;
   color: var(--muted);
 }
+/* A merged Mode (the same Mode across RF / PW): its ranges, in full, readable. */
+.data-table .batch-summary-row td.merged-ranges {
+  color: var(--text);
+  white-space: normal;
+  min-width: 10rem;
+  max-width: 18rem;
+  text-align: left;
+}
+.merged-tag {
+  font-weight: 400;
+}
+.merge-suggestions {
+  max-height: 50vh;
+  overflow: auto;
+}
 .batch-span-line {
   display: flex;
   flex-wrap: wrap;

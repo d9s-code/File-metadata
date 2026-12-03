@@ -3,7 +3,10 @@ import type { EwGroup, Mode, ModeLine, Source } from "../../types/domain";
 import {
   batchSpan,
   compareModes,
+  distinctRanges,
   groupModesForDisplay,
+  mergedName,
+  rangesText,
   jitterOrFrameTimeDisplay,
   priTypeLabel,
   rangeMatchingTags,
@@ -62,11 +65,54 @@ describe("groupModesForDisplay", () => {
 
   it("collapses a batch of two or more into one row where its first Mode was", () => {
     const rows = groupModesForDisplay(modes, true);
-    expect(rows.map((r) => (r.type === "batch" ? `batch:${r.modes.map((x) => x.name).join("")}` : r.mode.name))).toEqual(["batch:AC", "B", "D"]);
+    expect(rows.map((r) => (r.type === "mode" ? r.mode.name : `batch:${r.modes.map((x) => x.name).join("")}`))).toEqual(["batch:AC", "B", "D"]);
   });
 
   it("leaves every Mode on its own row when not collapsing", () => {
     expect(groupModesForDisplay(modes, false)).toHaveLength(4);
+  });
+
+  it("always shows merged Modes as one row, ahead of batches", () => {
+    const list = [
+      mode({ name: "A", generation_batch_id: "b1", merge_group_id: "g" }),
+      mode({ name: "B", merge_group_id: "lone" }),
+      mode({ name: "C", generation_batch_id: "b1" }),
+      mode({ name: "D", merge_group_id: "g" }),
+    ];
+    const label = (r: ReturnType<typeof groupModesForDisplay>[number]) =>
+      r.type === "mode" ? r.mode.name : `${r.type}:${r.modes.map((x) => x.name).join("")}`;
+    // A merged Mode with one member left in the list is just that Mode; C's batch has one Mode outside the merge.
+    expect(groupModesForDisplay(list, false).map(label)).toEqual(["merged:AD", "B", "C"]);
+    expect(groupModesForDisplay(list, true).map(label)).toEqual(["merged:AD", "B", "C"]);
+  });
+});
+
+describe("mergedName", () => {
+  it("takes what the names start with, by whole words", () => {
+    expect(mergedName(["M1 RF1", "M1 RF2", "M1 RF3"])).toBe("M1");
+    expect(mergedName(["Search_A_RF1", "Search_A_RF2"])).toBe("Search_A");
+    expect(mergedName(["Track-12", "Track-13"])).toBe("Track");
+  });
+
+  it("falls back to the first name and how many more", () => {
+    expect(mergedName(["Alpha", "Beta", "Gamma"])).toBe("Alpha +2");
+    expect(mergedName(["Only"])).toBe("Only");
+  });
+});
+
+describe("distinctRanges", () => {
+  it("lists each range once, low to high", () => {
+    const r = distinctRanges([
+      { min: 3000, max: 3050 },
+      { min: 2900, max: 2950 },
+      { min: 3000, max: 3050 },
+      { min: null, max: 1 },
+    ]);
+    expect(r).toEqual([
+      [2900, 2950],
+      [3000, 3050],
+    ]);
+    expect(rangesText(r)).toBe("2900–2950, 3000–3050");
   });
 });
 
