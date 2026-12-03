@@ -1,17 +1,20 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { platformCoverageApi, type CoverageMode, type EmitterCoverage } from "../../api/platforms";
-import { num } from "./DwellChart";
+import { DwellChart, num } from "./DwellChart";
+import { usePlatformsEmitterOverlay } from "./platformOverlay";
 import { blankedShare, patternName, scanTiming } from "../scans/scanPatterns";
 import { modeTrain, timelineTrain } from "../pulses/pulseTrain";
 import { ScanAnimation } from "./ScanAnimation";
+import { DEFAULT_OPTIMIZE, optimizeSteps, type OptimizeResult } from "./dwellOptimizer";
 import {
   PLANNER_SETTINGS_KEY,
   addForUncovered,
   readPlannerSettings,
   beamOf,
   breakSynchronism,
+  commonCollect,
   isWholeCollects,
   lengthenShort,
   planMode,
@@ -835,6 +838,301 @@ function PlannerBoard({
   );
 }
 
+/** Builds the dwells from scratch for the Emitters chosen: bands reaching every one of their Modes, collects
+ * raised (by a whole number of times) where a frame wouldn't sit comfortably in one, and dwell times — whole
+ * collects — tuned for the best POI. Shown beside the dwells as they stand; "Use these dwells" replaces them, unsaved. */
+function AutoBuild({
+  platformIds,
+  modes,
+  usable,
+  bandwidth,
+  settings,
+  canEdit,
+  onApply,
+}: {
+  platformIds: string[];
+  modes: PlannerMode[];
+  usable: PlannerDwell[];
+  bandwidth: number;
+  settings: PlannerSettings;
+  canEdit: boolean;
+  onApply: (dwells: PlannerDwell[], what: string) => void;
+}) {
+  const emitters = useMemo(() => {
+    const out = new Map<string, { id: string; name: string; modes: number }>();
+    for (const m of modes) {
+      const e = out.get(m.emitterId) ?? { id: m.emitterId, name: m.emitterName, modes: 0 };
+      e.modes++;
+      out.set(m.emitterId, e);
+    }
+    return [...out.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  }, [modes]);
+  // The Emitters left out (every one in, to start with — and any added later).
+  const [left, setLeft] = useState<Set<string>>(new Set());
+  const chosen = useMemo(() => new Set(emitters.filter((e) => !left.has(e.id)).map((e) => e.id)), [emitters, left]);
+  const [baseCollect, setBaseCollect] = useState(() => String(commonCollect(usable)));
+  const [frameFill, setFrameFill] = useState(String(DEFAULT_OPTIMIZE.frameFill));
+  const [running, setRunning] = useState(false);
+  const run = useRef<{ stop: boolean } | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [result, setResult] = useState<{ r: OptimizeResult; keys: string[]; done: boolean; base: number; fill: number } | null>(null);
+  const picked = modes.filter((m) => chosen.has(m.emitterId));
+  const allOverlay = usePlatformsEmitterOverlay(platformIds);
+  const base = Number(baseCollect);
+  const fill = Number(frameFill);
+  const problem = !(base > 0) ? "Give a collect time above 0 ms." : !(Number.isInteger(fill) && fill >= 1) ? "The frame fit is a whole number, 1 or more." : picked.length === 0 ? "Choose at least one Emitter." : null;
+  // The chosen Modes against the dwells as they stand, to compare.
+  const before = useMemo(() => {
+    if (!result) return null;
+    const keys = new Set(result.keys);
+    const ps = plan(modes.filter((m) => keys.has(m.key)), usable, bandwidth, settings);
+    return ps.length
+      ? { mean: ps.reduce((n, p) => n + p.pConfirm, 0) / ps.length, worst: Math.min(...ps.map((p) => p.pConfirm)), byKey: new Map(ps.map((p) => [p.mode.key, p])) }
+      : null;
+  }, [result, modes, usable, bandwidth, settings]);
+
+  // Leaving the page stops a build.
+  useEffect(
+    () => () => {
+      if (run.current) run.current.stop = true;
+    },
+    [],
+  );
+
+  function build() {
+    if (problem) return;
+    const token = { stop: false };
+    run.current = token;
+    setRunning(true);
+    setProgress(0);
+    const keys = picked.map((m) => m.key);
+    const made = { keys, base, fill };
+    const steps = optimizeSteps(picked, bandwidth, settings, { baseCollectMs: base, frameFill: fill });
+    // A few plans at a time, so the page keeps drawing.
+    const tick = () => {
+      const until = performance.now() + 60;
+      let r = steps.next();
+      while (!r.done && performance.now() < until && !token.stop) r = steps.next();
+      if (r.done) {
+        setResult({ ...made, r: r.value, done: !r.value.budgetHit });
+        setProgress(r.value.evaluations);
+        return setRunning(false);
+      }
+      setResult({ ...made, r: r.value.best, done: false });
+      setProgress(r.value.evaluations);
+      if (token.stop) return setRunning(false);
+      setTimeout(tick, 0);
+    };
+    setTimeout(tick, 0);
+  }
+
+  const toggle = (id: string) =>
+    setLeft((c) => {
+      const x = new Set(c);
+      if (x.has(id)) x.delete(id);
+      else x.add(id);
+      return x;
+    });
+  const r = result?.r;
+  const low = (r?.plans ?? []).filter((p) => p.pConfirm < 0.5);
+  const builtFor = new Set((r?.plans ?? []).map((p) => p.mode.emitterId));
+  return (
+    <div className="planner-auto">
+      <p className="hint-text">
+        Choose the Emitters the dwells are for. It places bands to reach every one of their Modes, raises a band&apos;s collect — to {num(base > 0 ? base : 50)} ms
+        times a whole number — where a frame wouldn&apos;t fit comfortably in one, then tries dwell times (whole collects) and visiting a band twice a cycle,
+        keeping each change that raises the POI.
+      </p>
+      <div className="planner-nav">
+        <button type="button" className="button secondary small" onClick={() => setLeft(new Set())}>
+          All
+        </button>
+        <button type="button" className="button secondary small" onClick={() => setLeft(new Set(emitters.map((e) => e.id)))}>
+          None
+        </button>
+        <span className="hint-text">
+          {chosen.size} of {emitters.length} Emitters · {picked.length} Mode{picked.length === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div className="planner-auto-emitters" role="group" aria-label="Emitters to build the dwells for">
+        {emitters.map((e) => (
+          <label key={e.id} className="inline-check">
+            <input type="checkbox" checked={chosen.has(e.id)} onChange={() => toggle(e.id)} />
+            {e.name} <span className="hint-text">({e.modes})</span>
+          </label>
+        ))}
+      </div>
+      <div className="planner-settings">
+        <label className="planner-setting" title="The collect every dwell starts from. A raised one is this times a whole number.">
+          Collect
+          <input type="number" step="any" min={1} value={baseCollect} onChange={(e) => setBaseCollect(e.target.value)} />
+          ms
+        </label>
+        <label className="planner-setting" title="A collect holds at least this many of the longest frame among the Modes its dwell reaches (2: a frame fills at most half a collect). A stagger's frame; in one collect, all the pulses it needs.">
+          Collect ≥ frame ×
+          <input type="number" step={1} min={1} value={frameFill} onChange={(e) => setFrameFill(e.target.value)} />
+        </label>
+        {running ? (
+          <button type="button" className="button secondary small" onClick={() => {
+              if (run.current) run.current.stop = true;
+            }}>
+            Stop
+          </button>
+        ) : (
+          <button type="button" className="button small" disabled={!!problem} onClick={build}>
+            Build the dwells
+          </button>
+        )}
+      </div>
+      {problem && <p className="hint-text">{problem}</p>}
+      {running && (
+        <p className="hint-text" role="status">
+          Building… {progress} of up to {DEFAULT_OPTIMIZE.maxEvaluations} tried
+          {r ? <> — so far POI {pct(r.meanPoi)} on average, worst {pct(r.worstPoi)}</> : null}
+        </p>
+      )}
+      {r && !running && (
+        <div className="planner-auto-result">
+          <h4 className="planner-auto-head">Preview — nothing changes until you use it</h4>
+          {r.dwells.length === 0 ? (
+            <p className="hint-text">No Modes with RF to build for.</p>
+          ) : (
+            <>
+              <p>
+                <strong>
+                  {r.dwells.length} dwell{r.dwells.length === 1 ? "" : "s"}, cycle {ms(r.cycleMs)}
+                </strong>{" "}
+                for {result!.keys.length} Mode{result!.keys.length === 1 ? "" : "s"}: POI{" "}
+                {before && <>{pct(before.mean)} → </>}
+                <strong className={`pb-pct ${tone(r.meanPoi)}`}>{pct(r.meanPoi)}</strong> on average, worst {before && <>{pct(before.worst)} → </>}
+                <strong className={`pb-pct ${tone(r.worstPoi)}`}>{pct(r.worstPoi)}</strong>
+                <span className="hint-text">
+                  {" "}
+                  (now → built, in {durText(settings.horizonS)}; {r.evaluations} tried{result!.done ? "" : ", stopped before nothing more helped"})
+                </span>
+              </p>
+              {low.some((p) => p.issue === "illumination_too_short") && (
+                <p className="hint-text">
+                  Illumination too short is out of the dwells&apos; reach: its beam is on us for less time than its pulses take. Give its scan a beamwidth, or ask
+                  for fewer pulses.
+                </p>
+              )}
+              <DwellChart
+                dwells={r.dwells}
+                bandwidthMhz={bandwidth}
+                title="Preview: the built dwells over one cycle"
+                overlay={allOverlay?.filter((o) => builtFor.has(o.id))}
+                overlayTitle="The Emitters it's built for" height={Math.min(420, 140 + r.dwells.length * 28)} />
+              <h4 className="planner-auto-head">The dwells, and why</h4>
+              <div className="pb-mode-table-wrap">
+                <table className="data-table planner-auto-table">
+                  <thead>
+                    <tr>
+                      <th className="num">#</th>
+                      <th>Band</th>
+                      <th className="num">Dwell</th>
+                      <th className="num">Collect</th>
+                      <th>Reaches</th>
+                      <th>Why this long</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.dwells.map((d, i) => {
+                      const b = r.bands.find((x) => Math.abs(x.freq_mhz - d.freq_mhz) < 1e-6);
+                      const n = Math.round(d.dwell_time_ms / d.collect_time_ms);
+                      const reaching = r.plans.filter((p) => p.covering.includes(i));
+                      const visit = r.dwells.slice(0, i + 1).filter((x) => x.freq_mhz === d.freq_mhz).length;
+                      const why = [
+                        b?.raisedFor
+                          ? `collect ${Math.round(b.collect_time_ms / result!.base)} × ${ms(result!.base)}: ${b.raisedFor.modeName}'s ${ms(b.raisedFor.frameMs)} frame, ${result!.fill}× over`
+                          : null,
+                        b?.minFor && settings.within === "dwell"
+                          ? `at least ${b.minCollects} collect${b.minCollects === 1 ? "" : "s"}: ${b.minFor.modeName}'s ${settings.pulses} pulses take ${ms(b.minFor.needMs)}`
+                          : b?.minFor
+                            ? `${b.minFor.modeName}'s ${settings.pulses} pulses (${ms(b.minFor.needMs)}) in one collect`
+                            : null,
+                        b && n > b.minCollects ? `${n - b.minCollects} more: raised the POI` : null,
+                        visit > 1 ? "its band again, about half a cycle on" : null,
+                      ].filter(Boolean);
+                      return (
+                        <tr key={i}>
+                          <td className="num">{i + 1}</td>
+                          <td className="mono">{mhz([d.freq_mhz - bandwidth / 2, d.freq_mhz + bandwidth / 2])}</td>
+                          <td className="num">
+                            {ms(d.dwell_time_ms)} <span className="hint-text">({n} × {ms(d.collect_time_ms)})</span>
+                          </td>
+                          <td className="num">{ms(d.collect_time_ms)}</td>
+                          <td>{reaching.map((p) => p.mode.modeName).join(", ") || <span className="hint-text">—</span>}</td>
+                          <td className="hint-text">{why.join(" · ") || "the least it can be"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <h4 className="planner-auto-head">The Modes: now → built</h4>
+              <div className="pb-mode-table-wrap">
+                <table className="data-table planner-auto-table">
+                  <thead>
+                    <tr>
+                      <th>Mode</th>
+                      <th>Emitter</th>
+                      <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}`}>
+                        POI
+                      </th>
+                      <th className="num" title="Half the starting moments get a track by then">
+                        Typically
+                      </th>
+                      <th>Built</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.plans.map((p) => {
+                      const was = before?.byKey.get(p.mode.key);
+                      const typ = (v: number) => (Number.isFinite(v) ? ms(v) : "never");
+                      return (
+                        <tr key={p.mode.key}>
+                          <td>
+                            <strong>{p.mode.modeName}</strong>
+                          </td>
+                          <td>{p.mode.emitterName}</td>
+                          <td className="num">
+                            {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
+                            <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+                          </td>
+                          <td className="num">
+                            {was && <span className="hint-text">{typ(was.medianTrackMs)} → </span>}
+                            {typ(p.medianTrackMs)}
+                          </td>
+                          <td>
+                            <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {canEdit && (
+                <div className="planner-actions">
+                  <button
+                    type="button"
+                    className="button small"
+                    onClick={() => onApply(r.dwells, `Dwells built for ${chosen.size} Emitter${chosen.size === 1 ? "" : "s"} (${r.dwells.length} dwells, cycle ${ms(r.cycleMs)})`)}
+                  >
+                    Use these dwells
+                  </button>
+                  <span className="hint-text">Replaces the dwells above; nothing is saved until you save.</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The planner's result in a line, for the top of the page. */
 export interface PlannerSummary {
   modes: number;
@@ -1075,7 +1373,12 @@ export function DwellPlanner({
             </p>
           )}
 
-<div className="planner-nav">
+<details className="planner-auto-box">
+            <summary>Build the dwells automatically for chosen Emitters</summary>
+            <AutoBuild platformIds={platformIds} modes={modes ?? []} usable={usable} bandwidth={bandwidth} settings={deferredSettings} canEdit={canEdit} onApply={apply} />
+          </details>
+
+          <div className="planner-nav">
             <input
               type="search"
               placeholder="Find an Emitter or Mode…"

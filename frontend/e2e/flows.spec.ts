@@ -496,6 +496,47 @@ test("Dwell planner: finds the cycle in step with a scan, one click breaks it; d
   await removeEmitter(page, e.id);
 });
 
+test("Dwell planner: builds the dwells for the Emitters chosen — a preview first, collects raised by whole multiples, dwells whole collects", async ({ page }) => {
+  const name = `E2E Auto ${Date.now()}`;
+  const e = await api<{ id: string }>(page, "POST", "/emitters", { name });
+  const g = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/ew-groups`, { name: "Track", scan_min: 3, scan_max: 3 });
+  const s = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/sources`, { name: "S", source_date: "2026-01-01" });
+  await api(page, "POST", `/ew-groups/${g.id}/modes`, { source_id: s.id, name: "Search 1", pri_type: "fixed", line: FIXED_LINE });
+  // A stagger with a 45 ms frame: more than half a 50 ms collect, so its band's collect is raised to 2 × 50 ms.
+  const stagger = Object.fromEntries(Object.entries(FIXED_LINE).filter(([k]) => !k.startsWith("pri_") && !k.startsWith("jitter_")));
+  await api(page, "POST", `/ew-groups/${g.id}/modes`, {
+    source_id: s.id,
+    name: "Stagger 30",
+    pri_type: "stagger",
+    line: { ...stagger, rf_min_mhz: 9000, rf_max_mhz: 9004, pri_stagger_values_us: Array.from({ length: 30 }, () => 1500), frame_time_delta_us: 0, pri_range_matching: false },
+  });
+  const v = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/versions`, { change_summary: "v1" });
+  const p = await api<{ id: string }>(page, "POST", "/platforms", { name: `E2E Auto Platform ${Date.now()}` });
+  await api(page, "POST", `/platforms/${p.id}/links`, { emitter_id: e.id, emitter_version_id: v.id });
+  const st = await api<{ id: string }>(page, "POST", "/dwell-strategies", { name: "Auto", platform_ids: [p.id] });
+  await api(page, "PATCH", `/dwell-strategies/${st.id}`, { bandwidth_mhz: 20, dwells: [{ freq_mhz: 5600, dwell_time_ms: 100, collect_time_ms: 50 }], save_version: true });
+
+  await page.goto(`/dwells/strategies/${st.id}`);
+  const planner = page.getByRole("region", { name: "Planner" });
+  await planner.getByText("Build the dwells automatically for chosen Emitters").click();
+  await expect(planner.getByRole("checkbox", { name: new RegExp(name) })).toBeChecked();
+  await planner.getByRole("button", { name: "Build the dwells" }).click();
+  const box = planner.locator(".planner-auto-result");
+  await expect(box).toContainText("Preview — nothing changes until you use it", { timeout: 60_000 });
+  // Why: the stagger's band has its collect raised, and says so.
+  await expect(box).toContainText("collect 2 × 50 ms: Stagger 30's 45 ms frame");
+  // Each Mode, now → built.
+  await expect(box.getByRole("cell", { name: "Search 1", exact: true }).last()).toBeVisible();
+  // Nothing changed yet.
+  await expect(page.getByLabel("Dwell 1 frequency (MHz)")).toHaveValue("5600");
+  await planner.getByRole("button", { name: "Use these dwells" }).click();
+  await expect(page.getByLabel("Dwell 1 frequency (MHz)")).not.toHaveValue("5600");
+  // Every dwell a whole number of its collects: it can be saved as it is.
+  await expect(page.getByRole("button", { name: /^Save as v/ })).toBeEnabled();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await removeEmitter(page, e.id);
+});
+
 test("MDF test with a Dwell Strategy: logged with it, listed on the Strategy; the planner plays a Mode at its own scan", async ({ page }) => {
   const n = Date.now();
   const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E MFR ${n}`, illumination_time_ms: 30 });

@@ -400,3 +400,15 @@ button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0
 .pb-row-detail > td { padding: 0.25rem 0 0.75rem !important; white-space: normal; }
 .pb-row-detail .pb-mode { min-width: 0; }
 .pb-mode-table-wrap { overflow-x: auto; }
+
+/* Building the dwells automatically for chosen Emitters. */
+.planner-auto-box { border: 1px solid var(--border-subtle, var(--border)); border-radius: 8px; padding: 0.5rem 0.75rem; }
+.planner-auto-box > summary { cursor: pointer; font-weight: 600; }
+.planner-auto { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.6rem; }
+.planner-auto .hint-text { margin: 0; }
+.planner-auto-emitters { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; max-height: 12rem; overflow-y: auto; }
+.planner-auto-result { display: flex; flex-direction: column; gap: 0.5rem; }
+.planner-auto-result p { margin: 0; }
+.planner-auto-raised { margin: 0; padding-left: 1.2rem; }
+.planner-auto-table { width: auto; }
+.planner-auto-head { margin: 0.4rem 0 0; }
