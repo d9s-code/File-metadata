@@ -503,6 +503,30 @@ class ModeBatchDeleteRequest(BaseModel):
     mode_ids: list[UUID] = Field(min_length=1, max_length=5000)
 
 
+class ModeMergeRequest(BaseModel):
+    """Each list: Modes to merge into one (the same Mode across RF ranges / PW values)."""
+
+    groups: list[list[UUID]] = Field(min_length=1, max_length=2000)
+
+
+class ModeUnmergeRequest(BaseModel):
+    mode_ids: list[UUID] = Field(min_length=1, max_length=5000)
+
+
+class ModeMergeResult(BaseModel):
+    """The Modes changed, with the merged Mode each is now in (None: on its own)."""
+
+    modes: list[dict]
+    count: int
+
+
+class ModeMergeSuggestion(BaseModel):
+    mode_ids: list[UUID]
+    names: list[str]
+    rf_count: int
+    pw_count: int
+
+
 class ModeBatchDeleteResult(BaseModel):
     deleted_mode_ids: list[UUID]
     count: int
@@ -611,6 +635,8 @@ class ModeOut(BaseModel):
     group_off_ms: float | None = None
     signal: dict | None = None
     generation_batch_id: UUID | None = None
+    # Merged with the Modes that share it (one Mode across their RF / PW).
+    merge_group_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
     line: ModeLineOut | None = None

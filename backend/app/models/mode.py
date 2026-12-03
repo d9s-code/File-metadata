@@ -54,6 +54,13 @@ class Mode(UUIDPkMixin, TimestampMixin, Base):
     operational_mode_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("operational_modes.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Merged with the Emitter's other Modes that share this id: one Mode in
+    # the editor and the dwell planner, across each member's RF range and PW
+    # (the same Mode repeated over several RF bands / PW values). Each member
+    # keeps its own row and line, so the export, intercept matching and the
+    # ambiguity check see every band as before. A group of one means nothing.
+    # Not a foreign key: just a label the members share.
+    merge_group_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     # Which cartesian-product run (if any) generated this Mode. Nullable — modes created
     # manually or via a typed DSL line have no batch. SET NULL on batch delete since the
     # batch-delete endpoint removes the Modes explicitly rather than relying on cascade.

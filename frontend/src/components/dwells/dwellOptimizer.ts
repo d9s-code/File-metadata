@@ -23,6 +23,7 @@
 
 import {
   band,
+  bandsOf,
   needMs,
   plan,
   type ModePlan,
@@ -77,11 +78,11 @@ export interface OptimizeResult {
   budgetHit: boolean;
 }
 
-/** Where a Mode must be heard: its RF range, or — hopping or diversity over channels — each channel. */
+/** Where a Mode must be heard: its RF range (a merged Mode's each), or — hopping or diversity over channels — each channel. */
 function rfParts(m: PlannerMode): [number, number][] {
   const rfb = m.rfBehaviour;
   if (rfb && (rfb.kind === "hopping" || rfb.kind === "diverse") && rfb.channels_mhz?.length) return rfb.channels_mhz.map((c) => [c, c]);
-  return [m.rf[0] <= m.rf[1] ? m.rf : [m.rf[1], m.rf[0]]];
+  return bandsOf(m).map((r) => (r[0] <= r[1] ? r : [r[1], r[0]]));
 }
 
 const round3 = (f: number) => Math.round(f * 1000) / 1000;

@@ -133,6 +133,8 @@ export interface CoverageMode {
   /** The Mode's id (missing only on very old snapshots). */
   id?: string | null;
   name: string;
+  /** Merged with the Emitter's other Modes that share it: the planner plays them as one Mode across their RF ranges. */
+  merge_group_id?: string | null;
   pri_type: string;
   rf: [number, number];
   rf_raw: [number, number];

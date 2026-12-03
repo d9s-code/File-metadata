@@ -78,6 +78,8 @@ def _mode_dict(mode: Mode) -> dict:
         "extra_source_ids": [str(link.source_id) for link in mode.extra_source_links],
         "source_names": mode.source_names,
         "generation_batch_id": str(mode.generation_batch_id) if mode.generation_batch_id else None,
+        # The Modes it's merged with share this (see Mode.merge_group_id).
+        "merge_group_id": str(mode.merge_group_id) if mode.merge_group_id else None,
         "line": None
         if line is None
         else {

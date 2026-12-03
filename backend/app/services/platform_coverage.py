@@ -136,6 +136,8 @@ def _mode_ranges(
     out = {
         "id": str(mode["id"]) if mode.get("id") else None,
         "name": mode["name"],
+        # Merged with the Modes that share it: the planner plays them as one Mode across their RF ranges.
+        "merge_group_id": mode.get("merge_group_id"),
         "pri_type": pri_type,
         "rf_raw": rf_raw,
         "rf": _span(*apply_delta(rf_raw[0], rf_raw[1], line.get("rf_delta"))),

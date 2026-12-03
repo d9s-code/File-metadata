@@ -19,6 +19,7 @@ import { useEmitterCheckoutState } from "../../state/hooks/useEmitterCheckout";
 import {
   batchSpan,
   groupModesForDisplay,
+  mergedName,
   jitterOrFrameTimeDisplay,
   priDisplay,
   priTypeLabel,
@@ -204,13 +205,19 @@ export function ModesCardGrid({
     <div className="mode-card-grid">
       {displayRows.map((row) => {
         if (row.type === "mode") return renderModeCard(row.mode);
+        // A merged Mode (the same Mode across RF / PW) shows like a batch, under its name.
+        const rowKey = row.type === "merged" ? `merged:${row.groupId}` : row.batchId;
+        const label =
+          row.type === "merged"
+            ? `${mergedName(row.modes.map((m) => m.name))} — merged, ${row.modes.length} Modes`
+            : `${batchNameById[row.batchId] ?? "Generation batch"} — ${row.modes.length} Modes`;
 
-        const isExpanded = expandedBatchIds.has(row.batchId);
+        const isExpanded = expandedBatchIds.has(rowKey);
         const batchIds = row.modes.map((m) => m.id);
         const allSelected = batchIds.every((id) => selected.has(id));
         const someSelected = batchIds.some((id) => selected.has(id));
         return (
-          <div key={row.batchId} className="mode-card-grid-batch">
+          <div key={rowKey} className="mode-card-grid-batch">
             <div className="mode-card batch-summary-row">
               <div className="mode-card-header">
                 <input
@@ -220,10 +227,10 @@ export function ModesCardGrid({
                     if (el) el.indeterminate = !allSelected && someSelected;
                   }}
                   onChange={() => onToggleSelectBatch(batchIds)}
-                  aria-label={`Select all Modes in batch ${batchNameById[row.batchId] ?? row.batchId}`}
+                  aria-label={`Select all Modes in ${label}`}
                 />
-                <button type="button" className="link-button" onClick={() => toggleExpandBatch(row.batchId)}>
-                  {isExpanded ? "▼" : "▶"} {batchNameById[row.batchId] ?? "Generation batch"} — {row.modes.length} Modes
+                <button type="button" className="link-button" onClick={() => toggleExpandBatch(rowKey)}>
+                  {isExpanded ? "▼" : "▶"} {label}
                 </button>
               </div>
               <BatchSpanLine modes={row.modes} engineered={showEngineered} />

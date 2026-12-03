@@ -15,7 +15,10 @@ import { SortableColumnHeader, type ColumnType } from "../common/SortableColumnH
 import { useColumnVisibility, useColumnVisibilityMenu, type ToggleableColumn } from "../common/ColumnVisibilityMenu";
 import {
   batchSpan,
+  distinctRanges,
   groupModesForDisplay,
+  mergedName,
+  rangesText,
   jitterOrFrameTimeDisplay,
   priDisplay,
   priTypeLabel,
@@ -125,6 +128,7 @@ export function ModesTable({
   onToggleSelect,
   onToggleSelectAll,
   onToggleSelectBatch,
+  onUnmerge,
   showEngineered,
 }: {
   emitterId: string;
@@ -142,6 +146,8 @@ export function ModesTable({
   onToggleSelect: (modeId: string) => void;
   onToggleSelectAll: () => void;
   onToggleSelectBatch: (modeIds: string[]) => void;
+  /** Takes these Modes out of the merged Mode they're in. */
+  onUnmerge?: (modeIds: string[]) => void;
   showEngineered: boolean;
 }) {
   const [editingModeId, setEditingModeId] = useState<string | null>(null);
@@ -425,15 +431,53 @@ export function ModesTable({
   }
 
   /** A collapsed batch's row: its name in the Name column, and in each
-   * value column the lowest and highest across its Modes. */
-  function renderBatchCells(batchId: string, batchModes: Mode[], isExpanded: boolean) {
+   * value column the lowest and highest across its Modes. A merged Mode's
+   * row (`merged`) the same, but its RF and PW are each of its ranges. */
+  function renderBatchCells(batchId: string, batchModes: Mode[], isExpanded: boolean, merged = false) {
     const s = batchSpan(batchModes, showEngineered);
     const n = batchModes.length;
+    const whose = merged ? `its ${n} merged Modes` : `the batch's ${n} Modes`;
     const value = (column: ModeColumnId, text: string, title: string) => (
-      <td key={column} className={NUMBER_COLUMNS.has(column) ? "batch-span num" : "batch-span"} title={`${title} — across the batch's ${n} Modes`}>
+      <td key={column} className={NUMBER_COLUMNS.has(column) ? "batch-span num" : "batch-span"} title={`${title} — across ${whose}`}>
         {text === "—" ? <span className="hint-text">—</span> : text}
       </td>
     );
+    const rfs = distinctRanges(batchModes.map((m) => rfDisplay(m, showEngineered)));
+    const pws = distinctRanges(batchModes.map((m) => pwDisplay(m, showEngineered)));
+    // A merged Mode's ranges, listed across its min and max columns (whichever are shown).
+    const rangesCell = (column: "rf_min" | "pw_min", other: "rf_max" | "pw_max", ranges: [number, number][], what: string) => {
+      const span = (columns.isVisible(column) ? 1 : 0) + (columns.isVisible(other) ? 1 : 0);
+      return (
+        <td key={column} colSpan={span} className="batch-span merged-ranges" title={`Its ${ranges.length} ${what} ranges — one Mode in each`}>
+          {ranges.length > 1 && <span className="hint-text">{ranges.length} × </span>}
+          {rangesText(ranges)}
+        </td>
+      );
+    };
+    const mergedCells: Partial<Record<ModeColumnId, () => ReactNode>> = merged
+      ? {
+          name: () => (
+            <td key="name">
+              <button
+                type="button"
+                className="link-button"
+                aria-expanded={isExpanded}
+                onClick={() => toggleExpandBatch(batchId)}
+                title="Modes merged into one: the same Mode across several RF ranges / PW values. Open to see each."
+              >
+                {isExpanded ? "▼" : "▶"} {mergedName(batchModes.map((m) => m.name))}
+              </button>{" "}
+              <span className="hint-text merged-tag">
+                merged: {rfs.length} RF{pws.length > 1 ? ` × ${pws.length} PW` : ""} — {n} Modes
+              </span>
+            </td>
+          ),
+          rf_min: () => rangesCell("rf_min", "rf_max", rfs, "RF"),
+          rf_max: () => (columns.isVisible("rf_min") ? null : rangesCell("rf_min", "rf_max", rfs, "RF")),
+          pw_min: () => rangesCell("pw_min", "pw_max", pws, "PW"),
+          pw_max: () => (columns.isVisible("pw_min") ? null : rangesCell("pw_min", "pw_max", pws, "PW")),
+        }
+      : {};
     const groupNames = s.ewGroupIds.map((id) => ewGroupsById[id]?.name).filter(Boolean);
     const cells: Record<ModeColumnId, () => ReactNode> = {
       name: () => (
@@ -472,7 +516,7 @@ export function ModesTable({
       source: () => <td key="source" className="batch-span" />,
       last_tested: () => <td key="last_tested" className="batch-span" />,
     };
-    return visibleColumns.map((c) => cells[c.id]());
+    return visibleColumns.map((c) => (mergedCells[c.id] ?? cells[c.id])());
   }
 
   const displayRows = groupModesForDisplay(modes, collapseBatches);
@@ -512,6 +556,50 @@ export function ModesTable({
         <tbody>
           {displayRows.map((row) => {
             if (row.type === "mode") return renderModeRow(row.mode);
+            if (row.type === "merged") {
+              const key = `merged:${row.groupId}`;
+              const isExpanded = expandedBatchIds.has(key);
+              const ids = row.modes.map((m) => m.id);
+              const allSelected = ids.every((id) => selected.has(id));
+              const someSelected = ids.some((id) => selected.has(id));
+              const name = mergedName(row.modes.map((m) => m.name));
+              return (
+                <Fragment key={key}>
+                  <tr className="batch-summary-row merged-mode-row">
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = !allSelected && someSelected;
+                        }}
+                        onChange={() => onToggleSelectBatch(ids)}
+                        aria-label={`Select merged Mode ${name}`}
+                      />
+                    </td>
+                    {renderBatchCells(key, row.modes, isExpanded, true)}
+                    <td className="sticky-end row-actions">
+                      <RequireRole minimum="editor">
+                        <MenuButton
+                          label="⋯"
+                          className="row-menu-button"
+                          ariaLabel={`Actions for merged Mode ${name}`}
+                          items={[
+                            {
+                              label: "Unmerge",
+                              onSelect: () => onUnmerge?.(ids),
+                              disabled: !canEdit || !onUnmerge,
+                              title: editTitle ?? "Each of its Modes is its own Mode again",
+                            },
+                          ]}
+                        />
+                      </RequireRole>
+                    </td>
+                  </tr>
+                  {isExpanded && row.modes.map((m) => renderModeRow(m))}
+                </Fragment>
+              );
+            }
 
             const isExpanded = expandedBatchIds.has(row.batchId);
             const batchIds = row.modes.map((m) => m.id);
