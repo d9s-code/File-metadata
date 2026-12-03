@@ -839,6 +839,226 @@ function PlannerBoard({
   );
 }
 
+/** The Modes a dwell reaches, by Emitter: "X-band search · 120 Modes" — the first few Emitters, the rest counted (all on hover). */
+function reachText(plans: ModePlan[]): { shown: { name: string; modes: number }[]; more: number; all: string } {
+  const by = new Map<string, { name: string; modes: number }>();
+  for (const p of plans) {
+    const e = by.get(p.mode.emitterId) ?? { name: p.mode.emitterName, modes: 0 };
+    e.modes++;
+    by.set(p.mode.emitterId, e);
+  }
+  const list = [...by.values()].sort((a, b) => b.modes - a.modes);
+  return { shown: list.slice(0, 3), more: Math.max(0, list.length - 3), all: list.map((e) => `${e.name}: ${e.modes} Mode${e.modes === 1 ? "" : "s"}`).join("\n") };
+}
+
+/** The built dwells, a line each: band, N × collect, the Emitters it reaches (by count of Modes), and why it's that long — a page at a time. */
+function DwellsWhy({ r, base, fill, bandwidth, settings }: { r: OptimizeResult; base: number; fill: number; bandwidth: number; settings: PlannerSettings }) {
+  const [shown, setShown] = useState(PAGE);
+  return (
+    <>
+      <div className="pb-mode-table-wrap">
+        <table className="data-table planner-auto-table">
+          <thead>
+            <tr>
+              <th className="num">#</th>
+              <th>Band</th>
+              <th className="num">Dwell</th>
+              <th className="num">Collect</th>
+              <th>Reaches</th>
+              <th>Why this long</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.dwells.slice(0, shown).map((d, i) => {
+              const b = r.bands.find((x) => Math.abs(x.freq_mhz - d.freq_mhz) < 1e-6);
+              const n = Math.round(d.dwell_time_ms / d.collect_time_ms);
+              const reaching = reachText(r.plans.filter((p) => p.covering.includes(i)));
+              const visit = r.dwells.slice(0, i + 1).filter((x) => x.freq_mhz === d.freq_mhz).length;
+              // The Emitter named only where the dwell reaches more than one.
+              const who = (x: { modeName: string; emitterName: string }) => (reaching.shown.length + reaching.more > 1 ? `${x.modeName} (${x.emitterName})` : x.modeName);
+              const why = [
+                b?.raisedFor ? `collect ${Math.round(b.collect_time_ms / base)} × ${ms(base)}: ${who(b.raisedFor)} has a ${ms(b.raisedFor.frameMs)} frame, ${fill}× over` : null,
+                b?.minFor && settings.within === "dwell"
+                  ? `at least ${b.minCollects} collect${b.minCollects === 1 ? "" : "s"}: ${who(b.minFor)}'s ${settings.pulses} pulses take ${ms(b.minFor.needMs)}, the longest here`
+                  : b?.minFor
+                    ? `${who(b.minFor)}'s ${settings.pulses} pulses (${ms(b.minFor.needMs)}) in one collect`
+                    : null,
+                b && n > b.minCollects ? `${n - b.minCollects} more: raised the POI` : null,
+                visit > 1 ? "its band again, about half a cycle on" : null,
+              ].filter(Boolean);
+              return (
+                <tr key={i}>
+                  <td className="num">{i + 1}</td>
+                  <td className="mono">{mhz([d.freq_mhz - bandwidth / 2, d.freq_mhz + bandwidth / 2])}</td>
+                  <td className="num">
+                    {ms(d.dwell_time_ms)} <span className="hint-text">({n} × {ms(d.collect_time_ms)})</span>
+                  </td>
+                  <td className="num">{ms(d.collect_time_ms)}</td>
+                  <td title={reaching.all || undefined}>
+                    {reaching.shown.length ? (
+                      <span className="auto-reach">
+                        {reaching.shown.map((e) => (
+                          <span key={e.name}>
+                            {e.name} <span className="hint-text">· {e.modes} Mode{e.modes === 1 ? "" : "s"}</span>
+                          </span>
+                        ))}
+                        {reaching.more > 0 && <span className="hint-text">+{reaching.more} more Emitter{reaching.more === 1 ? "" : "s"}</span>}
+                      </span>
+                    ) : (
+                      <span className="hint-text">—</span>
+                    )}
+                  </td>
+                  <td className="hint-text">{why.join(" · ") || "the least it can be"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {r.dwells.length > shown && (
+        <button type="button" className="button secondary small pb-more" onClick={() => setShown(shown + PAGE)}>
+          Show {Math.min(PAGE, r.dwells.length - shown)} more dwells ({r.dwells.length - shown} left)
+        </button>
+      )}
+    </>
+  );
+}
+
+/** Each Mode's POI now and built — by Emitter, a line each (its worst Mode, the average, its problems), opened to its Modes worst first, a page at a time. */
+function ModesNowBuilt({ plans, before, settings }: { plans: ModePlan[]; before: Map<string, ModePlan> | null; settings: PlannerSettings }) {
+  const groups = useMemo(() => {
+    const out = new Map<string, { id: string; name: string; plans: ModePlan[] }>();
+    for (const p of plans) {
+      const g = out.get(p.mode.emitterId) ?? { id: p.mode.emitterId, name: p.mode.emitterName, plans: [] };
+      g.plans.push(p);
+      out.set(p.mode.emitterId, g);
+    }
+    for (const g of out.values()) g.plans.sort((a, b) => a.pConfirm - b.pConfirm || a.mode.modeName.localeCompare(b.mode.modeName, undefined, { numeric: true }));
+    // Worst-off Emitter first.
+    return [...out.values()].sort((a, b) => a.plans[0].pConfirm - b.plans[0].pConfirm || a.name.localeCompare(b.name));
+  }, [plans]);
+  // Few Modes: all open. Many: folded, a line per Emitter.
+  const [open, setOpen] = useState<Set<string>>(() => new Set(plans.length <= 20 ? groups.map((g) => g.id) : []));
+  const [shown, setShown] = useState<Map<string, number>>(new Map());
+  const typ = (v: number) => (Number.isFinite(v) ? ms(v) : "never");
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+  return (
+    <div className="pb-mode-table-wrap">
+      <table className="data-table planner-auto-table auto-modes">
+        <thead>
+          <tr>
+            <th>Emitter / Mode</th>
+            <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}: now → built`}>
+              POI
+            </th>
+            <th className="num" title="Half the starting moments get a track by then: now → built">
+              Typically
+            </th>
+            <th>Built</th>
+          </tr>
+        </thead>
+        {groups.map((g) => {
+          const isOpen = open.has(g.id);
+          const worst = g.plans[0];
+          const wasWorst = before?.get(worst.mode.key);
+          const avgNow = before ? mean(g.plans.map((p) => before.get(p.mode.key)?.pConfirm ?? 0)) : null;
+          const avg = mean(g.plans.map((p) => p.pConfirm));
+          const counts = new Map<Issue, number>();
+          for (const p of g.plans) counts.set(p.issue, (counts.get(p.issue) ?? 0) + 1);
+          const n = shown.get(g.id) ?? PAGE;
+          return (
+            <tbody key={g.id} className="auto-emitter">
+              <tr className="auto-emitter-row">
+                <td>
+                  <button
+                    type="button"
+                    className="link-button pb-row-toggle"
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setOpen((o) => {
+                        const x = new Set(o);
+                        if (x.has(g.id)) x.delete(g.id);
+                        else x.add(g.id);
+                        return x;
+                      })
+                    }
+                  >
+                    <span className="pb-twist">{isOpen ? "▾" : "▸"}</span> <strong>{g.name}</strong>{" "}
+                    <span className="hint-text">
+                      {g.plans.length} Mode{g.plans.length === 1 ? "" : "s"}
+                      {g.plans.length > 1 && ` · worst ${worst.mode.modeName}`}
+                    </span>
+                  </button>
+                </td>
+                <td className="num">
+                  <span className="auto-poi-cell" title={g.plans.length > 1 ? `Its worst Mode; on average ${avgNow != null ? `${pct(avgNow)} → ` : ""}${pct(avg)}` : undefined}>
+                    <PoiNowBuilt now={wasWorst?.pConfirm ?? null} built={worst.pConfirm} />
+                    <span>
+                      {wasWorst && <span className="hint-text">{pct(wasWorst.pConfirm)} → </span>}
+                      <strong className={`pb-pct ${tone(worst.pConfirm)}`}>{pct(worst.pConfirm)}</strong>
+                      {g.plans.length > 1 && <span className="hint-text auto-avg">avg {avgNow != null ? `${pct(avgNow)} → ` : ""}{pct(avg)}</span>}
+                    </span>
+                  </span>
+                </td>
+                <td className="num">
+                  {wasWorst && <span className="hint-text">{typ(wasWorst.medianTrackMs)} → </span>}
+                  {typ(worst.medianTrackMs)}
+                </td>
+                <td>
+                  <span className="auto-issues">
+                    {(Object.keys(ISSUE) as Issue[])
+                      .filter((k) => counts.get(k))
+                      .map((k) => (
+                        <span key={k} className={`planner-issue ${ISSUE[k].tone}`}>
+                          {g.plans.length > 1 ? `${counts.get(k)} ` : ""}
+                          {g.plans.length > 1 ? ISSUE[k].label.toLowerCase() : ISSUE[k].label}
+                        </span>
+                      ))}
+                  </span>
+                </td>
+              </tr>
+              {isOpen &&
+                g.plans.slice(0, n).map((p) => {
+                  const was = before?.get(p.mode.key);
+                  return (
+                    <tr key={p.mode.key} className="auto-mode-row">
+                      <td>{p.mode.modeName}</td>
+                      <td className="num">
+                        <span className="auto-poi-cell">
+                          <PoiNowBuilt now={was?.pConfirm ?? null} built={p.pConfirm} />
+                          <span>
+                            {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
+                            <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
+                          </span>
+                        </span>
+                      </td>
+                      <td className="num">
+                        {was && <span className="hint-text">{typ(was.medianTrackMs)} → </span>}
+                        {typ(p.medianTrackMs)}
+                      </td>
+                      <td>
+                        <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              {isOpen && g.plans.length > n && (
+                <tr className="auto-mode-row">
+                  <td colSpan={4}>
+                    <button type="button" className="button secondary small" onClick={() => setShown((m) => new Map(m).set(g.id, n + PAGE))}>
+                      Show {Math.min(PAGE, g.plans.length - n)} more ({g.plans.length - n} left, worst first)
+                    </button>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          );
+        })}
+      </table>
+    </div>
+  );
+}
+
 /** Builds the dwells from scratch for the Emitters chosen: bands reaching every one of their Modes, collects
  * raised (by a whole number of times) where a frame wouldn't sit comfortably in one, and dwell times — whole
  * collects — tuned for the best POI. Shown beside the dwells as they stand; "Use these dwells" replaces them, unsaved. */
@@ -1039,100 +1259,9 @@ function AutoBuild({
                 overlay={allOverlay?.filter((o) => builtFor.has(o.id))}
                 overlayTitle="The Emitters it's built for" height={Math.min(420, 140 + r.dwells.length * 28)} />
               <h4 className="planner-auto-head">The dwells, and why</h4>
-              <div className="pb-mode-table-wrap">
-                <table className="data-table planner-auto-table">
-                  <thead>
-                    <tr>
-                      <th className="num">#</th>
-                      <th>Band</th>
-                      <th className="num">Dwell</th>
-                      <th className="num">Collect</th>
-                      <th>Reaches</th>
-                      <th>Why this long</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {r.dwells.map((d, i) => {
-                      const b = r.bands.find((x) => Math.abs(x.freq_mhz - d.freq_mhz) < 1e-6);
-                      const n = Math.round(d.dwell_time_ms / d.collect_time_ms);
-                      const reaching = r.plans.filter((p) => p.covering.includes(i));
-                      const visit = r.dwells.slice(0, i + 1).filter((x) => x.freq_mhz === d.freq_mhz).length;
-                      const why = [
-                        b?.raisedFor
-                          ? `collect ${Math.round(b.collect_time_ms / result!.base)} × ${ms(result!.base)}: ${b.raisedFor.modeName}'s ${ms(b.raisedFor.frameMs)} frame, ${result!.fill}× over`
-                          : null,
-                        b?.minFor && settings.within === "dwell"
-                          ? `at least ${b.minCollects} collect${b.minCollects === 1 ? "" : "s"}: ${b.minFor.modeName}'s ${settings.pulses} pulses take ${ms(b.minFor.needMs)}`
-                          : b?.minFor
-                            ? `${b.minFor.modeName}'s ${settings.pulses} pulses (${ms(b.minFor.needMs)}) in one collect`
-                            : null,
-                        b && n > b.minCollects ? `${n - b.minCollects} more: raised the POI` : null,
-                        visit > 1 ? "its band again, about half a cycle on" : null,
-                      ].filter(Boolean);
-                      return (
-                        <tr key={i}>
-                          <td className="num">{i + 1}</td>
-                          <td className="mono">{mhz([d.freq_mhz - bandwidth / 2, d.freq_mhz + bandwidth / 2])}</td>
-                          <td className="num">
-                            {ms(d.dwell_time_ms)} <span className="hint-text">({n} × {ms(d.collect_time_ms)})</span>
-                          </td>
-                          <td className="num">{ms(d.collect_time_ms)}</td>
-                          <td>{reaching.map((p) => p.mode.modeName).join(", ") || <span className="hint-text">—</span>}</td>
-                          <td className="hint-text">{why.join(" · ") || "the least it can be"}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <DwellsWhy r={r} base={result!.base} fill={result!.fill} bandwidth={bandwidth} settings={settings} />
               <h4 className="planner-auto-head">The Modes: now → built</h4>
-              <div className="pb-mode-table-wrap">
-                <table className="data-table planner-auto-table">
-                  <thead>
-                    <tr>
-                      <th>Mode</th>
-                      <th>Emitter</th>
-                      <th className="num" title={`Probability of a track within ${durText(settings.horizonS)}`}>
-                        POI
-                      </th>
-                      <th className="num" title="Half the starting moments get a track by then">
-                        Typically
-                      </th>
-                      <th>Built</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {r.plans.map((p) => {
-                      const was = before?.byKey.get(p.mode.key);
-                      const typ = (v: number) => (Number.isFinite(v) ? ms(v) : "never");
-                      return (
-                        <tr key={p.mode.key}>
-                          <td>
-                            <strong>{p.mode.modeName}</strong>
-                          </td>
-                          <td>{p.mode.emitterName}</td>
-                          <td className="num">
-                            <span className="auto-poi-cell">
-                              <PoiNowBuilt now={was?.pConfirm ?? null} built={p.pConfirm} />
-                              <span>
-                                {was && <span className="hint-text">{pct(was.pConfirm)} → </span>}
-                                <strong className={`pb-pct ${tone(p.pConfirm)}`}>{pct(p.pConfirm)}</strong>
-                              </span>
-                            </span>
-                          </td>
-                          <td className="num">
-                            {was && <span className="hint-text">{typ(was.medianTrackMs)} → </span>}
-                            {typ(p.medianTrackMs)}
-                          </td>
-                          <td>
-                            <span className={`planner-issue ${ISSUE[p.issue].tone}`}>{ISSUE[p.issue].label}</span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <ModesNowBuilt plans={r.plans} before={before?.byKey ?? null} settings={settings} />
               {canEdit && (
                 <div className="planner-actions">
                   <button

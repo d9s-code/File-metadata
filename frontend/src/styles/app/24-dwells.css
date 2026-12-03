@@ -439,3 +439,10 @@ button.planner-filter.active { border-color: currentColor; box-shadow: inset 0 0
 .auto-poi .pb-bar { height: 6px; }
 .auto-poi-now-fill { background: var(--viz-axis); }
 .auto-poi-cell > span:last-child { min-width: 6.5rem; text-align: right; }
+/* Many Modes: the dwells say which Emitters they reach (by count), the Modes come a line per Emitter. */
+.auto-reach { display: flex; flex-direction: column; gap: 0.1rem; }
+.auto-avg { display: block; font-size: max(0.75rem, 11px); }
+.auto-issues { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+.auto-emitter-row > td { background: var(--hover-bg); }
+.auto-mode-row > td:first-child { padding-left: 2rem; }
+.auto-modes .pb-row-toggle { white-space: normal; text-align: left; }

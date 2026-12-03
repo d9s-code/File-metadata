@@ -527,7 +527,7 @@ test("Dwell planner: builds the dwells for the Emitters chosen — a preview fir
   await expect(box.getByRole("img", { name: /^The search: \d+ cycles tried/ })).toBeVisible();
   await expect(box.getByRole("img", { name: /^One cycle of / })).toBeVisible();
   // Why: the stagger's band has its collect raised, and says so.
-  await expect(box).toContainText("collect 2 × 50 ms: Stagger 30's 45 ms frame");
+  await expect(box).toContainText("collect 2 × 50 ms: Stagger 30 has a 45 ms frame");
   // Each Mode, now → built.
   await expect(box.getByRole("cell", { name: "Search 1", exact: true }).last()).toBeVisible();
   // Nothing changed yet.
