@@ -34,6 +34,7 @@ from app.routers import (
     platforms,
     reports,
     search,
+    sensor,
     source_groups,
     sources,
     statuses,
@@ -126,6 +127,7 @@ app.include_router(trash.router)
 app.include_router(threat_priorities.router)
 app.include_router(function_codes.router)
 app.include_router(backups.router)
+app.include_router(sensor.router)
 app.include_router(backups.status_router)
 app.include_router(dwells.router)
 app.include_router(statuses.router)

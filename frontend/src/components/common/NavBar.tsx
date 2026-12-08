@@ -19,6 +19,7 @@ const LINKS: { to: string; label: string; also?: string[] }[] = [
   { to: "/mdfs", label: "MDFs", also: ["/customers", "/ambiguity/mdf"] },
   { to: "/dwells", label: "Dwells" },
   { to: "/intercepts", label: "Intercepts" },
+  { to: "/sensor", label: "Sensor" },
 ];
 
 function isUnder(pathname: string, prefix: string) {

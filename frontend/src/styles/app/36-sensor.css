@@ -1,0 +1,94 @@
+/* ===== Sensor: profiles, characterization tests, the library as the sensor sees it ===== */
+.sensor-page .tab-bar { margin-bottom: 0.9rem; }
+.sensor-page input, .sensor-page textarea, .sensor-page select, .sensor-page button { box-sizing: border-box; max-width: 100%; }
+.sensor-setup .planner-num { width: 6.5rem; }
+.sensor-profile-bar { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; margin-bottom: 0.75rem; }
+.sensor-new-profile { display: inline-flex; gap: 0.4rem; align-items: center; }
+.sensor-profile, .sensor-test { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; min-width: 0; }
+.sensor-profile-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.sensor-profile-name { font-size: 1.05rem; font-weight: 600; min-width: 16rem; }
+.sensor-profile-desc { width: 100%; }
+.sensor-field-group h4, .sensor-h {
+  margin: 0.5rem 0 0.3rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.sensor-fields td { vertical-align: top; }
+.sensor-fields td:first-child { width: 42%; }
+.sensor-field-hint { display: block; font-size: 0.8rem; margin-top: 0.1rem; }
+.sensor-value { display: inline-flex; gap: 0.35rem; align-items: center; }
+.sensor-note { width: 100%; min-width: 10rem; }
+.sensor-source { font-size: 0.8rem; padding: 0 0.4rem; border-radius: 4px; border: 1px solid var(--border); }
+.sensor-source.measured { color: var(--badge-green-fg); border-color: currentColor; }
+.sensor-source.documented { color: var(--primary); border-color: currentColor; }
+.sensor-test-link { display: block; font-size: 0.8rem; margin-top: 0.2rem; }
+
+/* Tests: the list on the left, the one open on the right. */
+.sensor-tests { display: flex; gap: 1rem; align-items: flex-start; }
+.sensor-tests > .sensor-tests-list { flex: 0 0 18rem; width: 18rem; }
+.sensor-tests > .sensor-test, .sensor-tests > .sensor-test-empty { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 1000px) { .sensor-tests { flex-direction: column; } .sensor-tests > .sensor-tests-list { width: 100%; flex-basis: auto; } }
+.sensor-tests-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; min-width: 0; }
+.sensor-new-test .button { width: 100%; }
+.sensor-new-test { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.sensor-new-test .planner-setting { display: flex; gap: 0.4rem; align-items: center; }
+.sensor-new-test select { flex: 1; min-width: 0; width: 100%; }
+.sensor-test-items { grid-template-columns: minmax(0, 1fr); list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.sensor-test-item {
+  width: 100%;
+  display: grid;
+  gap: 0.1rem;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border-subtle, var(--border));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.sensor-test-item:hover { background: var(--hover-bg); color: var(--text); }
+.sensor-test-item.sel { border-color: var(--primary); box-shadow: inset 3px 0 0 var(--primary); }
+.sensor-test-item .hint-text { font-size: 0.8rem; }
+.sensor-test-empty { padding: 1rem 0; }
+.sensor-setup { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.sensor-setup input[type="text"] { min-width: 12rem; }
+.sensor-cases, .sensor-import, .sensor-suggest { display: flex; flex-wrap: wrap; gap: 0.5rem 0.8rem; align-items: center; }
+.sensor-file { position: relative; overflow: hidden; cursor: pointer; }
+.sensor-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.sensor-results .planner-num { width: 4.5rem; }
+.sensor-reported { width: 100%; min-width: 16rem; }
+.sensor-suggest { padding: 0.5rem 0.7rem; border: 1px solid var(--border-subtle, var(--border)); border-radius: 6px; }
+.sensor-notes { display: grid; gap: 0.25rem; }
+.sensor-notes textarea { width: 100%; }
+
+/* The curve: share right against the step. */
+.separation-curve { width: 100%; max-width: 44rem; height: auto; display: block; }
+.separation-curve text { font-size: 11px; fill: var(--muted); }
+.separation-curve .sc-grid line { stroke: var(--border-subtle, var(--border)); stroke-width: 1; }
+.separation-curve .sc-level line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.separation-curve .sc-line { fill: none; stroke: var(--primary); stroke-width: 2; }
+.separation-curve .sc-point line { stroke: var(--primary); stroke-width: 2; opacity: 0.45; }
+.separation-curve .sc-point circle { fill: var(--primary); stroke: var(--surface-1, var(--bg, #fff)); stroke-width: 2; }
+.separation-curve .sc-mark line { stroke: var(--text); stroke-width: 1; }
+.separation-curve .sc-mark text { fill: var(--text); font-weight: 600; }
+
+/* Across the library */
+.sensor-lib-profile { margin-bottom: 0.6rem; }
+.sensor-lib-list { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.sensor-lib-row { padding: 0.55rem 0.75rem; border: 1px solid var(--border-subtle, var(--border)); border-radius: 6px; display: grid; gap: 0.35rem; }
+.sensor-lib-head { display: grid; gap: 0.1rem; }
+.sensor-lib-head .hint-text { font-size: 0.8rem; }
+.sensor-findings { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; font-size: 0.9rem; }
+.sensor-findings li.bad::marker { color: var(--badge-red-fg); }
+.sensor-findings li.warn::marker { color: var(--badge-amber-fg); }
+
+/* On an operational mode */
+.opd-sensor { margin-top: 0.9rem; padding-top: 0.6rem; border-top: 1px solid var(--border-subtle, var(--border)); display: grid; gap: 0.45rem; }
+.opd-sensor-toggle { display: inline-flex; gap: 0.35rem; align-items: baseline; white-space: nowrap; }
+.opd-sensor-toggle h4 { display: inline; margin: 0; font-size: inherit; }
+.opd-sensor-reports { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.opd-sensor-reports li { padding-left: 0.6rem; border-left: 3px solid var(--badge-green-fg); }
+.opd-sensor-reports li.tight { border-left-color: var(--badge-amber-fg); }
+.opd-sensor-reports li.gap { border-left-color: var(--badge-red-fg); }

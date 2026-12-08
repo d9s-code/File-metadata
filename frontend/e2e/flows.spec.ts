@@ -1505,3 +1505,65 @@ test("Planner priorities: set for the strategy, the legend says what each needs,
   await expect(bands).toContainText("89%");
   for (const e of [hi, lo]) await removeEmitter(page, e.id);
 });
+
+test("Sensor: a profile's values with their source; a characterization test tallied, its 90% point put in the profile; an operational mode as the sensor will see it, and across the library", async ({ page }) => {
+  const n = Date.now();
+  const profile = await api<{ id: string }>(page, "POST", "/sensor/profiles", {
+    name: `E2E Sensor ${n}`,
+    is_default: true,
+    values: { pri_tol_us: { value: 1, source: "estimate" }, min_pulses: { value: 6, source: "documented" } },
+  });
+  const e = await api<{ id: string }>(page, "POST", "/emitters", { name: `E2E Sensor Radar ${n}` });
+  const op = await api<{ id: string }>(page, "POST", `/emitters/${e.id}/operational-modes`, {
+    name: "TRACK",
+    plan: { rf: [{ min: 9400 }], pw: [{ min: 1 }], pri_stagger: [{ steps: [100, 102, 140] }] },
+  });
+
+  // The profile: a value and its source changed, saved.
+  await page.goto(`/sensor?tab=profiles&profile=${profile.id}`);
+  const card = page.getByRole("region", { name: `Profile E2E Sensor ${n}` });
+  await card.getByLabel("PRI tolerance (µs)").fill("1.5");
+  await card.getByLabel("PRI tolerance source").first().selectOption("documented");
+  await card.getByRole("button", { name: "Save profile" }).click();
+  await expect(card).toContainText("Saved.");
+
+  // A test: stagger step gap, its defaults; tallied; its 90% point read off and put in the profile.
+  await page.getByRole("tab", { name: /Tests/ }).click();
+  await page.getByLabel("Kind of test").selectOption("stagger_gap");
+  await page.getByRole("button", { name: "+ Test" }).click();
+  const t = page.getByRole("region", { name: /^Test Stagger step gap/ });
+  await expect(t).toContainText("Download the 60 cases (CSV)");
+  const right = [0, 1, 4, 8, 10, 10];
+  for (let i = 0; i < 6; i++) {
+    await t.getByLabel(`Step ${i + 1} tried`).fill("10");
+    await t.getByLabel(`Step ${i + 1} right`).fill(String(right[i]));
+  }
+  await expect(t.getByRole("img", { name: /Share right against gap between two stagger steps: 90% from 4 µs/ })).toBeVisible();
+  await t.getByRole("button", { name: "Save test" }).click();
+  await expect(t).toContainText("Saved.");
+  await t.getByRole("button", { name: `Put in E2E Sensor ${n}` }).click();
+  await expect(t).toContainText(`PRI tolerance set to 4 µs in E2E Sensor ${n}`);
+  const saved = await api<{ values: Record<string, { value: number; source: string; test_id: string | null }> }>(page, "GET", "/sensor/profiles").then(
+    (ps) => (ps as unknown as { id: string; values: Record<string, { value: number; source: string; test_id: string | null }> }[]).find((p) => p.id === profile.id)!,
+  );
+  expect(saved.values.pri_tol_us).toMatchObject({ value: 4, source: "measured" });
+  expect(saved.values.pri_tol_us.test_id).toBeTruthy();
+
+  // The operational mode as the sensor will see it: 100 and 102 µs read as one.
+  await page.goto(`/emitters/${e.id}?tab=operational&op=${op.id}`);
+  const seen = page.getByRole("group", { name: "As the sensor will see it" });
+  await expect(seen).toContainText("stagger 101 / 101 / 140 µs");
+  await expect(seen).toContainText("steps 100 and 102 µs are 2 µs apart — within the 4 µs PRI tolerance");
+  await expect(seen).toContainText("No Mode under it covers what the sensor will report");
+
+  // Across the library: it's among the merged.
+  await page.goto(`/sensor?tab=library&profile=${profile.id}`);
+  await page.getByLabel("Find an Emitter or operational mode").fill(`E2E Sensor Radar ${n}`);
+  await expect(page.locator(".sensor-lib-row")).toHaveCount(1);
+  await expect(page.locator(".sensor-lib-row")).toContainText("Merged");
+
+  const tests = await api<{ id: string; profile_id: string | null }[]>(page, "GET", "/sensor/tests");
+  for (const x of tests.filter((x) => x.profile_id === profile.id)) await api(page, "DELETE", `/sensor/tests/${x.id}`);
+  await api(page, "DELETE", `/sensor/profiles/${profile.id}`);
+  await removeEmitter(page, e.id);
+});

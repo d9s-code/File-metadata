@@ -61,6 +61,7 @@ const TOC: TocNode[] = [
       { id: "intercept-detail", title: "Intercept detail" },
     ],
   },
+  { id: "sensor", title: "Sensor" },
   { id: "tasks", title: "Tasks & assignment" },
   { id: "audit-log", title: "Audit Log" },
   {
@@ -1849,6 +1850,27 @@ export function HelpPage() {
             read as matching straight away — and go back if the Modes are discarded or changed.
           </p>
         </div>
+      </div>
+
+      <div className="card" id="sensor">
+        <h2>Sensor</h2>
+        <p>
+          <strong>Sensor</strong> keeps what your sensor can tell apart, in <strong>profiles</strong> (one per sensor or software version; one the
+          default): the PRI tolerance (how close two PRIs can be before they&apos;re read as one, in µs or %), the pulses it needs to accept a PRI,
+          the most stagger positions and dwell &amp; switch elements it recovers, its time window, when jitter is read as fixed, RF and PW
+          separation and accuracy. Each value says where it comes from — documented, measured or an estimate.
+        </p>
+        <p>
+          <strong>Tests</strong> measure them: pick a kind (stagger step gap, dwell &amp; switch pulses, PRI separation…), adjust the base signal and
+          steps, download the cases as CSV to play, then import the results or tally them. The curve shows how often the sensor got it right at
+          each step, with the 90% (reliable) and 50% points; <strong>Put in</strong> sets the profile&apos;s value from it, as measured.
+        </p>
+        <p>
+          Every operational mode shows <strong>As the sensor will see it</strong>: its plan played through the profile — stagger steps merged,
+          dwell &amp; switch elements dropped or merged — against its Modes: what none covers, what&apos;s covered only without the sensor&apos;s
+          accuracy to spare, and Modes that expect what the sensor won&apos;t report. <strong>Across the library</strong> lists them for every
+          Emitter.
+        </p>
       </div>
 
       <div className="card" id="tasks">

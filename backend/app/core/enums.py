@@ -189,3 +189,6 @@ class AuditEntityType(str, enum.Enum):
     ambiguity_run = "ambiguity_run"
     # The copy of the Outline documentation the AI is given.
     documentation = "documentation"
+    # What the sensor can tell apart, and the tests that measure it.
+    sensor_profile = "sensor_profile"
+    characterization_test = "characterization_test"

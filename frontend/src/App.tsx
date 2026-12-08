@@ -42,6 +42,7 @@ const DashboardPage = lazyPage(() => import("./pages/DashboardPage"), "Dashboard
 const SourceGroupsPage = lazyPage(() => import("./pages/SourceGroupsPage"), "SourceGroupsPage");
 const CustomersPage = lazyPage(() => import("./pages/CustomersPage"), "CustomersPage");
 const DwellsListPage = lazyPage(() => import("./pages/DwellsListPage"), "DwellsListPage");
+const SensorPage = lazyPage(() => import("./pages/SensorPage"), "SensorPage");
 const DwellFilePage = lazyPage(() => import("./pages/DwellFilePage"), "DwellFilePage");
 const DwellStrategyPage = lazyPage(() => import("./pages/DwellStrategyPage"), "DwellStrategyPage");
 const DwellVersionHistoryPage = lazyPage(() => import("./pages/DwellVersionHistoryPage"), "DwellVersionHistoryPage");
@@ -313,6 +314,14 @@ export default function App() {
                 element={
                   <RequireAuth>
                     <ReportsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/sensor"
+                element={
+                  <RequireAuth>
+                    <SensorPage />
                   </RequireAuth>
                 }
               />

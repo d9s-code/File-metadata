@@ -16,6 +16,7 @@ import { linkKey, type AutoAddLink } from "./autoAdd";
 import { scansOf } from "./links";
 import { emissionSummary, scanLine } from "./opText";
 import { MODE_DRAG } from "./OpNavigator";
+import { SensorView } from "../sensor/SensorView";
 
 const CHIP_KEY: Record<PlanListKey, string> = { rf: "rf", pri: "pri", pw: "pw", pri_stagger: "st", pri_jittered: "jit" };
 const LINE_OF: Record<ParamKind, PlanParam> = { rf: "rf", pri: "pri", stagger: "pri", jittered: "pri", pw: "pw" };
@@ -488,6 +489,8 @@ export function OpDetail({
           )}
         </div>
       )}
+
+      <SensorView plan={plan} node={node} stepTol={stepTol} />
     </section>
   );
 }

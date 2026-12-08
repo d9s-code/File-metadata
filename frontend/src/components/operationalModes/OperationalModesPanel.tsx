@@ -2,6 +2,7 @@
  * as a short tree, and the plan parameters) beside one operational mode in
  * full — or the Matrix, every Mode against every operational mode, to link
  * many at once. The Modes stay what's exported; all of this is app-only. */
+import { useSearchParams } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { EmptyState } from "../common/EmptyState";
 import { RenameDialog } from "../common/RenameDialog";
@@ -73,7 +74,10 @@ export function OperationalModesPanel({ emitterId }: { emitterId: string }) {
 
   const [view, setView] = useState<"navigator" | "matrix">(() => remembered(VIEW_KEY, ["navigator", "matrix"] as const, "navigator"));
   const selKey = `operational-modes-selected:${emitterId}`;
+  const [linkParams] = useSearchParams();
   const [selected, setSelected] = useState<string | null>(() => {
+    // A link straight to one (?op=…) first.
+    if (linkParams.get("op")) return linkParams.get("op");
     try {
       return localStorage.getItem(selKey);
     } catch {
