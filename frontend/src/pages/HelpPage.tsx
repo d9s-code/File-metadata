@@ -1087,6 +1087,18 @@ export function HelpPage() {
             something wrong, <strong>Correct this</strong> under its answer keeps the correction on the Emitter (its Setup tab, to change or
             remove) — it&apos;s given it whenever it reads that Emitter.</p>
           <p>
+            <strong>Synopsis.</strong> An Emitter&apos;s <strong>Synopsis</strong> tab has the AI&apos;s review of everything the Emitter
+            has — every Source with its values, sequences and comments, the notes, your operational modes, its Modes and the corrections —
+            in five sections: Overview, Parameters (what the Sources agree and disagree on, by name), Operational modes (the Sources behind
+            each, what it lacks, the Modes it would make), Not placed and Open questions. <strong>✦ Write synopsis</strong> (editors) writes
+            it in the background — a large Emitter takes a few minutes; its Sources are read a few at a time — and you can leave the page
+            meanwhile. <strong>Edit</strong> any section to put it in your own words (<strong>Back to what the AI wrote</strong> undoes
+            that), and <strong>Correct this</strong> where it misread something; then <strong>Rewrite</strong>. A rewrite is given your
+            corrections and edits and never overwrites an edit: it offers its new version beside yours, to take or leave. The one before the
+            last rewrite is kept to go back to. When a Source, comment, operational mode, Mode or correction changes, the tab says it&apos;s
+            out of date. The chat reads the synopsis too. Not part of the Emitter&apos;s versions or export.
+          </p>
+          <p>
             Your chats are kept (only you see them) in the list beside the conversation — <strong>☰</strong> shows or
             hides it. Click one to read it again and carry on; <strong>+ New chat</strong> starts another; hover one for{" "}
             <strong>✎</strong> to rename it or <strong>🗑</strong> to delete it. Drag the window&apos;s top-left corner

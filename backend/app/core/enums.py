@@ -194,3 +194,5 @@ class AuditEntityType(str, enum.Enum):
     characterization_test = "characterization_test"
     # What an analyst told the AI chat it got wrong about an Emitter.
     ai_correction = "ai_correction"
+    # The AI's synopsis of an Emitter, as written and as an analyst edited it.
+    emitter_synopsis = "emitter_synopsis"

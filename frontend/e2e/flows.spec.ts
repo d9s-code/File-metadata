@@ -1622,3 +1622,18 @@ test("Import JSON: comments found anywhere and linked — general ones on the Em
   await expect(card).toContainText("None yet");
   await removeEmitter(page, emitter.id);
 });
+
+test("Emitter synopsis tab: says what it would read, and that no language model is set up", async ({ page }) => {
+  const emitter = await makeEmitter(page);
+  await page.goto(`/emitters/${emitter.id}?tab=synopsis`);
+  const head = page.getByRole("region", { name: "About the synopsis" });
+  await expect(head.getByRole("heading", { name: "Synopsis" })).toBeVisible();
+  await expect(head).toContainText("every Source with its values, sequences and comments");
+  await expect(head).toContainText("No language model is set up");
+  await expect(page.getByText("No synopsis yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Write synopsis/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Modes", exact: false }).first().click();
+  await page.getByRole("button", { name: "Synopsis", exact: true }).click();
+  await expect(head).toBeVisible();
+  await removeEmitter(page, emitter.id);
+});

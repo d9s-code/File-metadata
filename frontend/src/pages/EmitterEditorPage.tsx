@@ -41,9 +41,10 @@ import { EmitterPinsChip } from "../components/emitters/EmitterPinsChip";
 import { LatestVersion } from "../components/versioning/SaveVersionButton";
 import { useEmitterVersions } from "../state/hooks/useEmitterVersions";
 import { EmitterAiCorrections } from "../components/ai/AiCorrections";
+import { EmitterSynopsis } from "../components/ai/EmitterSynopsis";
 
-type Tab = "modes" | "operational" | "setup" | "intercepts" | "tests" | "files" | "audit";
-const TABS: readonly Tab[] = ["modes", "operational", "setup", "intercepts", "tests", "files", "audit"];
+type Tab = "modes" | "operational" | "setup" | "synopsis" | "intercepts" | "tests" | "files" | "audit";
+const TABS: readonly Tab[] = ["modes", "operational", "setup", "synopsis", "intercepts", "tests", "files", "audit"];
 
 /** The tab a link asks for with ?tab=…, if it names one. */
 function linkedTab(params: URLSearchParams): Tab | null {
@@ -374,6 +375,9 @@ export function EmitterEditorPage() {
         <button className={tab === "setup" ? "tab active" : "tab"} onClick={() => setTab("setup")}>
           Groups & Sources
         </button>
+        <button className={tab === "synopsis" ? "tab active" : "tab"} onClick={() => setTab("synopsis")}>
+          Synopsis
+        </button>
         <button className={tab === "intercepts" ? "tab active" : "tab"} onClick={() => setTab("intercepts")}>
           Intercepts
         </button>
@@ -426,6 +430,12 @@ export function EmitterEditorPage() {
         <ElementOverview emitterId={emitter.id} ewGroups={ewGroups ?? []} />
         <ElementCoverage emitterId={emitter.id} />
         <EmitterAiCorrections emitterId={emitter.id} />
+      </div>
+      </Activity>
+
+      <Activity mode={tab === "synopsis" ? "visible" : "hidden"}>
+      <div>
+        <EmitterSynopsis emitterId={emitter.id} emitterName={emitter.name} />
       </div>
       </Activity>
 

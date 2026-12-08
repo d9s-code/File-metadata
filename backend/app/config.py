@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_timeout_seconds: float = 120.0
     llm_max_tokens: int = 1200
+    # The Emitter synopsis: room for each of its sections (and each batch of
+    # Sources it reads) — longer than a chat answer.
+    llm_synopsis_max_tokens: int = 3000
 
     # An Outline wiki whose pages (the sensor logic, say) the language model
     # may be given as background. OUTLINE_URL is the address people open it

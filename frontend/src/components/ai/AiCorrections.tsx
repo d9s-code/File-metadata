@@ -7,8 +7,17 @@ import { useHasRole } from "../../auth/RequireAuth";
 
 const key = (emitterId: string) => ["ai-corrections", emitterId];
 
-/** Under an answer: what it got wrong, for one of the Emitters it read. */
-export function CorrectThis({ emitters }: { emitters: { id: string; name: string }[] }) {
+/** Under an answer (or a section of the synopsis): what it got wrong, for one of the Emitters it read. `after` is
+ * what to do to see it taken in; `onSaved` runs once it's saved. */
+export function CorrectThis({
+  emitters,
+  after = "Ask again to see.",
+  onSaved,
+}: {
+  emitters: { id: string; name: string }[];
+  after?: string;
+  onSaved?: () => void;
+}) {
   const canEdit = useHasRole("editor");
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -22,6 +31,7 @@ export function CorrectThis({ emitters }: { emitters: { id: string; name: string
       setDone(emitters.find((e) => e.id === emitterId)?.name ?? "it");
       setBody("");
       setOpen(false);
+      onSaved?.();
     },
   });
   if (!canEdit || !emitters.length) return null;
@@ -34,7 +44,7 @@ export function CorrectThis({ emitters }: { emitters: { id: string; name: string
         {done && (
           <span className="hint-text" role="status">
             {" "}
-            Saved — it&apos;s given this whenever it reads {done}. Ask again to see.
+            Saved — it&apos;s given this whenever it reads {done}. {after}
           </span>
         )}
       </span>

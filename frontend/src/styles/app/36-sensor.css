@@ -116,3 +116,47 @@
 }
 .json-preview-comments { margin: 0.5rem 0; }
 .json-preview-comment-list { margin: 0.3rem 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
+
+/* The Emitter's synopsis tab. */
+.synopsis { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
+.synopsis .card { margin: 0; }
+.synopsis-head-row { display: flex; gap: 1rem; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
+.synopsis-head-row h2 { margin: 0 0 0.3rem; }
+.synopsis-what { max-width: 75ch; margin: 0; }
+.synopsis-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.synopsis-meta { margin: 0.6rem 0 0; font-size: 0.9rem; }
+.synopsis-stale {
+  margin: 0.6rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--status-warning);
+  background: color-mix(in srgb, var(--status-warning) 12%, transparent);
+}
+.synopsis-progress { display: grid; gap: 0.3rem; margin-top: 0.6rem; max-width: 40rem; }
+.synopsis-progress-fill { background: var(--accent, var(--primary)); transition: width 0.4s ease; }
+.synopsis-empty p { margin: 0.2rem 0; }
+.synopsis-section.edited { border-left: 3px solid var(--accent, var(--primary)); }
+.synopsis-section-head { display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap; }
+.synopsis-section-head h3 { margin: 0; }
+.synopsis-edited {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.synopsis-section-actions { display: inline-flex; gap: 0.75rem; margin-left: auto; font-size: 0.9rem; }
+.synopsis-text { max-width: 95ch; line-height: 1.5; }
+.synopsis-text ul, .synopsis-text ol { padding-left: 1.2rem; margin: 0.3rem 0 0.6rem; }
+.synopsis-text p { margin: 0.4rem 0; }
+.synopsis-edit { display: grid; gap: 0.4rem; margin-top: 0.4rem; }
+.synopsis-edit textarea { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.45; }
+.synopsis-edit-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.synopsis-ai-version { margin: 0.4rem 0; font-size: 0.9rem; }
+.synopsis-ai-version summary { cursor: pointer; color: var(--muted); }
+.synopsis-new-version {
+  margin: 0.6rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px dashed var(--accent, var(--primary));
+  border-radius: 6px;
+}
+.synopsis-new-version p { margin: 0 0 0.4rem; }

@@ -12,6 +12,7 @@ from app.routers import (
     pcl,
     ai_chats,
     ai_corrections,
+    synopsis,
     ambiguity,
     audit_log,
     auth,
@@ -130,6 +131,7 @@ app.include_router(function_codes.router)
 app.include_router(backups.router)
 app.include_router(sensor.router)
 app.include_router(ai_corrections.router)
+app.include_router(synopsis.router)
 app.include_router(backups.status_router)
 app.include_router(dwells.router)
 app.include_router(statuses.router)

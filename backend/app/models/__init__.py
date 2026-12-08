@@ -11,6 +11,7 @@ from app.models.customer import Customer  # noqa: F401
 from app.models.function_code import FunctionCode  # noqa: F401
 from app.models.sensor import CharacterizationTest, SensorProfile  # noqa: F401
 from app.models.ai_correction import AiCorrection  # noqa: F401
+from app.models.emitter_synopsis import EmitterSynopsis  # noqa: F401
 from app.models.pcl_rule import PclRule  # noqa: F401
 from app.models.scenario import MdfTestPlatform, ScenarioEmitter, ScenarioReport  # noqa: F401
 from app.models.dwell import (  # noqa: F401

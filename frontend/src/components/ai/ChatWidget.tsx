@@ -1,34 +1,31 @@
 import {
-  Fragment,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react";
 import { Icon } from "../common/Icon";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   aiApi,
-  type ChatLink,
   type ChatReply,
   type SavedChat,
   type SavedChatMessage,
   type SavedChatSummary,
 } from "../../api/ai";
-import type { AiSource } from "../../api/ambiguity";
 import { ApiRequestError } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { useAiStatus } from "../../state/hooks/useAmbiguity";
-import { Cited, SourceKind } from "../ambiguity/AiDrafts";
+import { SourceKind } from "../ambiguity/AiDrafts";
 import { relativeTime } from "../common/backupFormat";
 import { useConfirmDialog } from "../common/ConfirmDialog";
 import { Modal } from "../common/Modal";
 import { useHasRole } from "../../auth/RequireAuth";
 import { CorrectThis } from "./AiCorrections";
+import { Formatted } from "./AiText";
 import { useAppSettings } from "../../state/hooks/useDwells";
 import { ProposalPreview } from "./ProposalPreview";
 import { EditProposalPreview } from "./EditProposalPreview";
@@ -56,75 +53,6 @@ function ContextMeter({ used, max }: { used: number; max: number }) {
       {tokens(used)} / {tokens(max)}
     </span>
   );
-}
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// Ids the model copied from its lookups: of no use to a reader.
-const ID_IN_TEXT = / ?\[[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\]/g;
-
-/** Text with the names it knows turned into links to their pages, and [S1]
- * citations. A name only counts as a whole word (not inside another). */
-function Linked({ text, links, sources }: { text: string; links?: ChatLink[]; sources?: AiSource[] }) {
-  if (!links?.length) return <Cited text={text} sources={sources} />;
-  const byText = new Map(links.map((l) => [l.text, l.url]));
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${links.map((l) => escape(l.text)).join("|")})(?![\\p{L}\\p{N}])`, "u");
-  const parts = text.split(pattern);
-  return (
-    <>
-      {parts.map((part, i) =>
-        i % 2 === 1 ? (
-          <Link key={i} to={byText.get(part) ?? "#"} className="chat-link">
-            {part}
-          </Link>
-        ) : (
-          <Cited key={i} text={part} sources={sources} />
-        ),
-      )}
-    </>
-  );
-}
-
-/** The model's text: paragraphs, "- " lists, **bold**, names of things it
- * looked up as links, and [S1] citations. */
-function Formatted({ text, sources, links }: { text: string; sources?: AiSource[]; links?: ChatLink[] }) {
-  const inline = (line: string) =>
-    line
-      .replace(ID_IN_TEXT, "")
-      .split(/(\*\*[^*]+\*\*)/)
-      .map((part, i) =>
-        part.startsWith("**") && part.endsWith("**") ? (
-          <strong key={i}>
-            <Linked text={part.slice(2, -2)} links={links} sources={sources} />
-          </strong>
-        ) : (
-          <Linked key={i} text={part} links={links} sources={sources} />
-        ),
-      );
-  const blocks: ReactNode[] = [];
-  text
-    .trim()
-    .split(/\n\s*\n/)
-    .forEach((block, b) => {
-      const lines = block.split("\n").filter((l) => l.trim());
-      const item = /^\s*(?:[-*•]|\d+[.)])\s+/;
-      if (lines.length > 0 && lines.every((l) => item.test(l))) {
-        const ordered = /^\s*\d/.test(lines[0]);
-        const items = lines.map((l, i) => <li key={i}>{inline(l.replace(item, ""))}</li>);
-        blocks.push(ordered ? <ol key={b}>{items}</ol> : <ul key={b}>{items}</ul>);
-      } else {
-        blocks.push(
-          <p key={b}>
-            {lines.map((l, i) => (
-              <Fragment key={i}>
-                {i > 0 && <br />}
-                {inline(l)}
-              </Fragment>
-            ))}
-          </p>,
-        );
-      }
-    });
-  return <>{blocks}</>;
 }
 
 function AnswerDetails({ reply }: { reply: ChatReply }) {

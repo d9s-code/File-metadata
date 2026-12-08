@@ -47,6 +47,7 @@ from app.models.mdf import Mdf, MdfPlatformLink
 from app.models.ai_correction import AiCorrection
 from app.models.emitter_note import EmitterNote
 from app.models.emitter_scan import EmitterScan
+from app.models.emitter_synopsis import EmitterSynopsis
 from app.models.mode import Mode, ModeElement, ModeExtraSource, ModeLine
 from app.models.operational_mode import OperationalMode
 from app.models.parameter_sequence import ParameterSequence
@@ -103,6 +104,7 @@ Action = Literal[
     "get_source",
     "get_sources",
     "get_operational_modes",
+    "get_synopsis",
     "search_docs",
     "propose_modes",
     "propose_mode_edits",
@@ -114,7 +116,7 @@ class ChatStep(BaseModel):
     query: str | None = Field(None, description="search / search_docs: the words to look for")
     target: str | None = Field(
         None,
-        description="get_emitter / get_sources / get_operational_modes / get_tests / get_platform / get_mdf / get_ambiguity / "
+        description="get_emitter / get_sources / get_operational_modes / get_synopsis / get_tests / get_platform / get_mdf / get_ambiguity / "
         "get_intercept / get_source: a name, "
         "designation or id (get_source: its id from get_emitter, or 'Emitter / Source name'); list_emitters: a Platform "
         "to list the Emitters of (optional)",
@@ -163,6 +165,10 @@ once before writing Modes from them.
 - get_operational_modes (target: an Emitter): the analysts' operational modes, as a tree — each with its plan (RF, \
 PRI values, dwell & switch with each element's pulses, staggers, jittered PRIs, PW, how they change), its scans, its \
 timeline and on/off periods, and the Modes linked to it. What the radar transmits, as the analysts planned it.
+- get_synopsis (target: an Emitter): its synopsis, if one was written — an overview, each parameter as its Sources \
+give it (agreements and conflicts), each operational mode with the Sources behind it and the Modes it would make, \
+what fits none, and open questions — with when it was written and whether its data changed since. Sections an \
+analyst edited are theirs: trust them over the rest. Start from it, then check what you rely on in get_sources.
 - get_source (target: a Source's id from get_emitter, or "Emitter / Source name"): what a Source holds — its Emitter, \
 date, type, group, description and legacy terms, its notes, the parameter values and sequences it was imported or \
 written with, and the Modes that come from it. A Source belongs to one Emitter; Modes name the Sources they come from.
@@ -455,6 +461,9 @@ def get_emitter(db: Session, step: ChatStep) -> str:
     ops = db.execute(select(OperationalMode.name).where(OperationalMode.emitter_id == emitter.id).order_by(OperationalMode.sort_order)).scalars().all()
     if ops:
         lines.append(f"Operational modes ({len(ops)}): {', '.join(ops[:30])}" + (" …" if len(ops) > 30 else "") + " — get_operational_modes for their plans.")
+    written = db.execute(select(EmitterSynopsis.written_at).where(EmitterSynopsis.emitter_id == emitter.id)).scalars().first()
+    if written:
+        lines.append(f"A synopsis was written {day_text(written.date())} — get_synopsis to read it.")
     sources = db.execute(
         select(Source).where(Source.emitter_id == emitter.id).order_by(Source.source_date.desc())
     ).scalars().all()
@@ -988,6 +997,19 @@ def get_operational_modes(db: Session, step: ChatStep) -> str:
     return "\n".join(lines)
 
 
+def get_synopsis(db: Session, step: ChatStep) -> str:
+    from app.services import synopsis_service  # it builds on this module
+
+    emitter, why = _resolve(db, Emitter, step.target)
+    if emitter is None:
+        return why
+    text = synopsis_service.as_text(db, emitter)
+    if text is None:
+        return f"No synopsis of {_label(emitter)} [{emitter.id}] has been written. Read it with get_emitter, get_sources and get_operational_modes."
+    fix = _corrections(db, emitter.id)
+    return "\n\n".join(([fix] if fix else []) + [text])
+
+
 TOOLS = {
     "overview": overview,
     "search": search,
@@ -1002,10 +1024,11 @@ TOOLS = {
     "get_source": get_source,
     "get_sources": get_sources,
     "get_operational_modes": get_operational_modes,
+    "get_synopsis": get_synopsis,
 }
 
 # Lookups that may run longer than RESULT_CHARS (every Source in full; the whole tree).
-RESULT_LIMITS = {"get_sources": SOURCES_CHARS + 2_000, "get_operational_modes": 20_000}
+RESULT_LIMITS = {"get_sources": SOURCES_CHARS + 2_000, "get_operational_modes": 20_000, "get_synopsis": 24_000}
 
 
 def _step_label(step: ChatStep) -> str:
@@ -1029,7 +1052,8 @@ def _step_label(step: ChatStep) -> str:
         return "Emitters " + " ".join(b for b in bits if b) if any(bits) else "All Emitters"
     kind = {"get_emitter": "Emitter", "get_tests": "Tests of", "get_platform": "Platform", "get_mdf": "MDF",
             "get_ambiguity": "Ambiguity check of", "get_intercept": "Intercept", "get_source": "Source",
-            "get_sources": "Every Source of", "get_operational_modes": "Operational modes of"}[step.action]
+            "get_sources": "Every Source of", "get_operational_modes": "Operational modes of",
+            "get_synopsis": "Synopsis of"}[step.action]
     return f"{kind} {step.target or '?'}"
 
 
