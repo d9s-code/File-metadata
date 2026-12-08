@@ -99,10 +99,12 @@ def server_info() -> dict:
 
 def _parse(content: str, schema: type[T]) -> T:
     text = content.strip()
-    # Fenced or chatty replies: take the outermost {...}.
-    fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
-    if fenced:
-        text = fenced.group(1).strip()
+    # The whole reply fenced (```json … ```): unwrap it. A fence inside the
+    # JSON — a code block in an answer's text — is left alone.
+    whole = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+    if whole and whole.group(1).startswith("{"):
+        text = whole.group(1)
+    # Chatty replies ("Here it is: {…}"): take the outermost {...}.
     if not text.startswith("{"):
         start, end = text.find("{"), text.rfind("}")
         if start == -1 or end <= start:
