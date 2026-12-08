@@ -44,7 +44,9 @@ from app.models.emitter import Emitter
 from app.models.ew_group import EwGroup
 from app.models.intercept import Intercept, InterceptEntry, InterceptEntryMode
 from app.models.mdf import Mdf, MdfPlatformLink
-from app.models.mode import Mode, ModeLine
+from app.models.mode import Mode, ModeElement, ModeExtraSource, ModeLine
+from app.models.parameter_sequence import ParameterSequence
+from app.models.source_note import SourceNote
 from app.models.platform import Platform, PlatformEmitterLink
 from app.models.source import Source
 from app.models.customer import Customer
@@ -94,6 +96,7 @@ Action = Literal[
     "find_modes",
     "get_ambiguity",
     "get_intercept",
+    "get_source",
     "search_docs",
     "propose_modes",
     "propose_mode_edits",
@@ -105,8 +108,9 @@ class ChatStep(BaseModel):
     query: str | None = Field(None, description="search / search_docs: the words to look for")
     target: str | None = Field(
         None,
-        description="get_emitter / get_tests / get_platform / get_mdf / get_ambiguity / get_intercept: a name, "
-        "designation or id; list_emitters: a Platform to list the Emitters of (optional)",
+        description="get_emitter / get_tests / get_platform / get_mdf / get_ambiguity / get_intercept / get_source: a name, "
+        "designation or id (get_source: its id from get_emitter, or 'Emitter / Source name'); list_emitters: a Platform "
+        "to list the Emitters of (optional)",
     )
     status: str | None = Field(
         None, description=(
@@ -145,7 +149,10 @@ You can look things up, one lookup per reply, before answering:
 word has to match; if nothing does, it says what matches some of the words, and what mentions them in notes.
 - list_emitters (status, target: a Platform — both optional): Emitters with their status, Modes, assignee and \
 SIM results.
-- get_emitter (target): an Emitter's details, its Sources, and all its Modes with their values.
+- get_emitter (target): an Emitter's details, its Sources (each with its id), and all its Modes with their values.
+- get_source (target: a Source's id from get_emitter, or "Emitter / Source name"): what a Source holds — its Emitter, \
+date, type, group, description and legacy terms, its notes, the parameter values and sequences it was imported or \
+written with, and the Modes that come from it. A Source belongs to one Emitter; Modes name the Sources they come from.
 - get_tests (target: an Emitter): its SIM Test Lines and how each did last, and its latest test runs.
 - get_platform (target): a Platform's Emitters, and the MDFs it's in.
 - get_mdf (target): an MDF's status, customer, pinned Platforms and its readiness checklist.
@@ -412,7 +419,10 @@ def get_emitter(db: Session, step: ChatStep) -> str:
         bits = [f"dated {day_text(src.source_date)}"]
         if src.source_type:
             bits.append(src.source_type)
-        lines.append(f"- {src.name} ({', '.join(bits)})")
+        desc = f" — {src.description.strip()[:120]}" if src.description and src.description.strip() else ""
+        lines.append(f"- {src.name} [{src.id}] ({', '.join(bits)}){desc}")
+    if sources:
+        lines.append("(get_source with a Source's id gives what it holds.)")
     lines.append(_tests_summary(db, emitter))
     lines.append(f"Modes ({len(rows)}), by EW group:")
     group = None
@@ -688,6 +698,100 @@ def get_intercept(db: Session, step: ChatStep) -> str:
     return "\n".join(lines)
 
 
+def _find_source(db: Session, target: str | None) -> tuple[Source | None, str | None]:
+    """A Source by id, by "Emitter / Source name", or by its name when only one Emitter has a Source of that name."""
+    if not target or not target.strip():
+        return None, "Say which Source (its id from get_emitter, or 'Emitter / Source name')."
+    target = " ".join(target.split())
+    live = select(Source).join(Emitter, Source.emitter_id == Emitter.id).where(Emitter.is_deleted.is_(False))
+    try:
+        found = db.execute(live.where(Source.id == uuid.UUID(target))).scalars().first()
+        if found:
+            return found, None
+    except ValueError:
+        pass
+    emitter_part, _, name = target.rpartition("/")
+    q = live
+    if emitter_part.strip():
+        emitter, why = _resolve(db, Emitter, emitter_part.strip())
+        if emitter is None:
+            return None, why
+        q = q.where(Source.emitter_id == emitter.id)
+    name = name.strip()
+    exact = db.execute(q.where(func.lower(Source.name) == name.lower())).scalars().all()
+    rows = exact or db.execute(q.where(*[Source.name.ilike(f"%{w}%") for w in name.split()[:6]]).limit(10)).scalars().all()
+    if len(rows) == 1:
+        return rows[0], None
+    if not rows:
+        return None, f'No Source named "{name}"' + (f" on {emitter_part.strip()}" if emitter_part.strip() else "") + ". Use get_emitter to list its Sources."
+    names = {e.id: _label(e) for e in db.execute(select(Emitter).where(Emitter.id.in_({r.emitter_id for r in rows}))).scalars()}
+    return None, f'Several Sources match "{name}": ' + "; ".join(f"{r.name} on {names.get(r.emitter_id, '?')} [{r.id}]" for r in rows) + ". Ask by id."
+
+
+def get_source(db: Session, step: ChatStep) -> str:
+    src, why = _find_source(db, step.target)
+    if src is None:
+        return why
+    emitter = db.get(Emitter, src.emitter_id)
+    lines = [
+        f"Source {src.name} [{src.id}] of Emitter {_label(emitter) if emitter else '?'} [{src.emitter_id}]",
+        f"Dated {day_text(src.source_date)}" + (f", type {src.source_type}" if src.source_type else "") + (f", in group {src.group.name}" if src.group else ""),
+    ]
+    if src.description and src.description.strip():
+        lines.append(f"Description: {src.description.strip()}")
+    if src.rf_legacy_term:
+        lines.append(f"RF legacy term: {src.rf_legacy_term}")
+    if src.pri_legacy_term:
+        lines.append(f"PRI legacy term: {src.pri_legacy_term}")
+    if src.intercept_id and src.intercept:
+        lines.append(f"From Intercept {src.intercept.name} [{src.intercept_id}]")
+    notes = db.execute(select(SourceNote).where(SourceNote.source_id == src.id).order_by(SourceNote.created_at.desc())).scalars().all()
+    if notes:
+        lines.append(f"Notes ({len(notes)}, newest first):")
+        lines += [f"- {day_text(n.created_at.date())}: {n.body.strip()}" for n in notes[:40]]
+    elements = db.execute(select(ModeElement).where(ModeElement.source_id == src.id).order_by(ModeElement.element_type, ModeElement.sort_order)).scalars().all()
+    if elements:
+        lines.append(f"Parameter values it holds ({len(elements)}):")
+        unit = {"rf": "MHz", "pri": "µs", "pw": "µs", "scan": "s"}
+        for el in elements[:200]:
+            kind = getattr(el.element_type, "value", str(el.element_type))
+            val = (
+                "stagger " + " / ".join(_n(float(v)) for v in el.stagger_values)
+                if el.stagger_values
+                else _span(el.value_min, el.value_max)
+            )
+            bits = [f"{kind.upper()} {val} {unit.get(kind, '')}".strip()]
+            if el.variant:
+                bits.append(getattr(el.variant, "value", str(el.variant)))
+            if el.jitter_min is not None or el.jitter_max is not None:
+                bits.append(f"jitter {_span(el.jitter_min, el.jitter_max)} µs")
+            if el.label:
+                bits.append(el.label)
+            if el.details:
+                bits.append(el.details.strip()[:200])
+            lines.append("- " + ", ".join(bits))
+        if len(elements) > 200:
+            lines.append(f"(and {len(elements) - 200} more)")
+    seqs = db.execute(select(ParameterSequence).where(ParameterSequence.source_id == src.id)).scalars().all()
+    if seqs:
+        lines.append(f"Sequences ({len(seqs)}):")
+        for sq in seqs[:40]:
+            steps = sq.steps or []
+            shown = "; ".join(
+                ", ".join(f"{k.split('_')[0].upper()} {_n(v)}" for k, v in st.items() if isinstance(v, (int, float)) and k not in ("order",))
+                for st in steps[:12]
+            )
+            lines.append(f"- {sq.label or 'unnamed'}: {len(steps)} steps" + (f" — {shown}" if shown else "") + (" …" if len(steps) > 12 else ""))
+    extra = select(ModeExtraSource.mode_id).where(ModeExtraSource.source_id == src.id)
+    rows = db.execute(
+        select(Mode, ModeLine).outerjoin(ModeLine, ModeLine.mode_id == Mode.id)
+        .where(or_(Mode.source_id == src.id, Mode.id.in_(extra))).order_by(Mode.name)
+    ).all()
+    lines.append(f"Modes from it ({len(rows)}):" if rows else "No Mode comes from it.")
+    lines += [f"- {_mode_line(m, line)}" for m, line in rows[:MODES_LISTED]]
+    return "\n".join(lines)
+
+
 TOOLS = {
     "overview": overview,
     "search": search,
@@ -699,6 +803,7 @@ TOOLS = {
     "find_modes": find_modes,
     "get_ambiguity": get_ambiguity,
     "get_intercept": get_intercept,
+    "get_source": get_source,
 }
 
 
@@ -722,7 +827,7 @@ def _step_label(step: ChatStep) -> str:
         bits = [f"status {step.status}" if step.status else "", f"on {step.target}" if step.target else ""]
         return "Emitters " + " ".join(b for b in bits if b) if any(bits) else "All Emitters"
     kind = {"get_emitter": "Emitter", "get_tests": "Tests of", "get_platform": "Platform", "get_mdf": "MDF",
-            "get_ambiguity": "Ambiguity check of", "get_intercept": "Intercept"}[step.action]
+            "get_ambiguity": "Ambiguity check of", "get_intercept": "Intercept", "get_source": "Source"}[step.action]
     return f"{kind} {step.target or '?'}"
 
 

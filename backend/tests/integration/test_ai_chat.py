@@ -212,3 +212,33 @@ def test_names_in_the_answer_link_to_their_pages(
     # Nothing looked up: nothing to link, even when a name is mentioned.
     fake_llm.replies = [{"action": "answer", "answer": "Ambiguity Emitter, I think."}]
     assert _ask(editor_client, "Guess one").json()["links"] == []
+
+
+def test_the_chat_reads_what_a_source_holds(editor_client, fake_llm):  # noqa: F811
+    e = editor_client.post("/emitters", json={"name": "Source Reader Radar"}).json()
+    other = editor_client.post("/emitters", json={"name": "Other Radar"}).json()
+    src = editor_client.post(
+        f"/emitters/{e['id']}/sources",
+        json={"name": "Datasheet", "source_date": "2024-03-01", "description": "Vendor sheet, rev B", "rf_legacy_term": "X-band"},
+    ).json()
+    editor_client.post(f"/emitters/{other['id']}/sources", json={"name": "Datasheet", "source_date": "2024-01-01"})
+    editor_client.post(f"/emitters/{e['id']}/sources/{src['id']}/notes", json={"body": "PRI table on page 4 is for the export variant."})
+    fake_llm.replies = [
+        {"action": "get_emitter", "target": "Source Reader Radar"},
+        {"action": "get_source", "target": "Source Reader Radar / Datasheet"},
+        {"action": "get_source", "target": src["id"]},
+        {"action": "get_source", "target": "Datasheet"},
+        {"action": "answer", "answer": "It's the vendor sheet."},
+    ]
+    resp = _ask(editor_client, "What does Source Reader Radar's datasheet say?")
+    assert resp.status_code == 200, resp.text
+    results = [r["messages"][-1]["content"] for r in fake_llm.requests[1:]]
+    # The Emitter lists its Sources with their ids, and says how to read one.
+    assert f"Datasheet [{src['id']}]" in results[0] and "get_source" in results[0]
+    for found in results[1:3]:
+        assert f"Source Datasheet [{src['id']}] of Emitter Source Reader Radar" in found
+        assert "Description: Vendor sheet, rev B" in found and "RF legacy term: X-band" in found
+        assert "PRI table on page 4" in found
+    # The same name on two Emitters: it asks which.
+    assert "Several Sources match" in results[3] and "Other Radar" in results[3]
+    assert resp.json()["steps"][1]["label"] == "Source Source Reader Radar / Datasheet"

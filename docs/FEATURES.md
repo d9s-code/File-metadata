@@ -767,7 +767,8 @@ The **✦ Ask AI** button in the bottom-right corner of every page opens a chat 
 | overview | How many Platforms, Emitters (by status), Modes, MDFs and Intercepts there are |
 | search | As the app's search box: Emitters (name or designation), Modes, Sources, Platforms, MDFs and Intercepts with every word in the name. Failing that, what mentions the words in a description or notes, then matches for the longer words one at a time |
 | list_emitters | Emitters — all, or with a status and/or on a Platform — with status, Modes and assignee |
-| get_emitter | An Emitter's details, Platforms, assignee, Sources (date, type), SIM/test summary, and every Mode with its values (first 150) |
+| get_emitter | An Emitter's details, Platforms, assignee, Sources (each with its id, date, type and the start of its description), SIM/test summary, and every Mode with its values (first 150) |
+| get_source | What a Source holds, by its id or "Emitter / Source name": its Emitter, date, type, group, description, legacy terms and Intercept, its notes, every Element (values, variant, jitter, label, details) and sequence (its steps), and the Modes that come from it; a name on several Emitters lists them to pick from |
 | get_tests | An Emitter's SIM Test Lines with each one's latest outcome and date, and its 10 latest test runs (type, result, version tested, line outcomes, notes) |
 | get_platform | A Platform's Emitters and the MDFs it's in |
 | get_mdf | An MDF's status, customer, release date, pinned Platform versions and its readiness checklist |
