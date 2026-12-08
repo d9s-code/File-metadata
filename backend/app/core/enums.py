@@ -192,3 +192,5 @@ class AuditEntityType(str, enum.Enum):
     # What the sensor can tell apart, and the tests that measure it.
     sensor_profile = "sensor_profile"
     characterization_test = "characterization_test"
+    # What an analyst told the AI chat it got wrong about an Emitter.
+    ai_correction = "ai_correction"

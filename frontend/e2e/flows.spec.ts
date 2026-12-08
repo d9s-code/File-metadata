@@ -1567,3 +1567,58 @@ test("Sensor: a profile's values with their source; a characterization test tall
   await api(page, "DELETE", `/sensor/profiles/${profile.id}`);
   await removeEmitter(page, e.id);
 });
+
+test("Import JSON: comments found anywhere and linked — general ones on the Emitter, a parameter's on its Source; corrections to the AI chat on the Emitter", async ({ page }) => {
+  const emitter = await makeEmitter(page);
+  const file = {
+    file: "comments-e2e.xml",
+    notation: "E2E",
+    "general-comments": "Naval fire control.",
+    parametric_sets: [
+      {
+        set_id: "E2E-COMMENTS",
+        date_last_updated: "10-06-2015 17:19:28 GMT",
+        "pw-comments": "PW given as pulse duration.",
+        groups: [
+          { type: "independent", kind: "rf", values: [{ sub_kind: "rf-typical", value: { min: "9000", max: "9100" } }, { sub_kind: "rf-comments", value: "Agile within the band." }] },
+          { type: "sequence", name: "Train", steps: [{ "step-num": "1", "pri-value": { min: "800", max: "800" } }, { "step-num": "2", "pri-value": { min: "900", max: "900" } }] },
+        ],
+      },
+    ],
+  };
+  await page.goto(`/emitters/${emitter.id}?tab=setup`);
+  await page.getByRole("button", { name: "More ways to add Sources" }).click();
+  await page.getByRole("menuitem", { name: "Import JSON…" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Select JSON file" }).click();
+  await (await chooser).setFiles({ name: "e2e.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+  const preview = page.getByLabel("What the import would make");
+  await expect(preview).toContainText("3 comments found: 1 general — notes on the Emitter; 2 about parameters");
+  await expect(preview).toContainText("Naval fire control.");
+  await expect(page.getByRole("row", { name: /E2E-COMMENTS/ })).toContainText("2 comments");
+  await page.getByRole("button", { name: "Show what E2E-COMMENTS has" }).click();
+  await expect(preview).toContainText("Agile within the band.");
+  await page.getByRole("button", { name: "Import 1 Source" }).click();
+  await expect(page.getByRole("button", { name: "E2E-COMMENTS", exact: true })).toBeVisible();
+  const sources = await api<{ id: string; name: string }[]>(page, "GET", `/emitters/${emitter.id}/sources`);
+  const src = sources.find((s) => s.name === "E2E-COMMENTS")!;
+  const notes = await api<{ body: string; parameter: string | null; imported_from: string | null }[]>(page, "GET", `/emitters/${emitter.id}/sources/${src.id}/notes`);
+  expect(notes.map((n) => [n.parameter, n.body]).sort()).toEqual([["pw", "PW given as pulse duration."], ["rf", "Agile within the band."]]);
+  expect(notes.every((n) => n.imported_from === "comments-e2e.xml")).toBe(true);
+  const general = await api<{ body: string }[]>(page, "GET", `/emitters/${emitter.id}/notes`);
+  expect(general.map((n) => n.body)).toContain("Naval fire control.");
+
+  // Corrections to the AI chat, on the Emitter: added, changed, removed.
+  const card = page.getByRole("region", { name: "Corrections to the AI chat" });
+  await card.getByLabel("New correction").fill("In these Sources pd-value is the PW.");
+  await card.getByRole("button", { name: "+ Correction" }).click();
+  await expect(card).toContainText("In these Sources pd-value is the PW.");
+  await card.getByRole("button", { name: "Change" }).click();
+  await card.getByLabel("Correction", { exact: true }).fill("pd-value is the PW.");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card).toContainText("pd-value is the PW.");
+  page.once("dialog", (d) => void d.accept());
+  await card.getByRole("button", { name: "Remove" }).click();
+  await expect(card).toContainText("None yet");
+  await removeEmitter(page, emitter.id);
+});

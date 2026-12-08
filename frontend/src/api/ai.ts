@@ -35,6 +35,8 @@ export interface ChatReply {
   remembered?: number;
   /** Names in the answer that open their page (longest first). */
   links?: ChatLink[];
+  /** The Emitters the answer read (the page's first): what "Correct this" can be about. */
+  emitters?: { id: string; name: string }[];
   model: string;
   seconds: number;
   prompt_tokens: number;

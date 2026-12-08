@@ -1,7 +1,7 @@
 import { Fragment, useRef, useState } from "react";
 import { DateInput } from "./DateInput";
 import { Modal } from "./Modal";
-import { emittersApi, type JsonImportPreview, type JsonImportResult } from "../../api/emitters";
+import { emittersApi, type ImportComment, type JsonImportPreview, type JsonImportResult } from "../../api/emitters";
 import { ApiRequestError } from "../../api/client";
 import { useSourceGroups } from "../../state/hooks/useSourceGroups";
 import { formatDate } from "./dates";
@@ -55,6 +55,12 @@ function PreviewRow({ set }: { set: PreviewSet }) {
               · {set.left_out.length} left out
             </span>
           )}
+          {(set.comments?.length ?? 0) > 0 && (
+            <span className="hint-text">
+              {" "}
+              · {set.comments!.length} comment{set.comments!.length === 1 ? "" : "s"}
+            </span>
+          )}
           {set.source_description && <div className="hint-text">{set.source_description}</div>}
         </td>
         <td className="nowrap">{formatDate(set.source_date)}</td>
@@ -75,6 +81,12 @@ function PreviewRow({ set }: { set: PreviewSet }) {
                   <li key={i}>{s}</li>
                 ))}
               </ul>
+            )}
+            {(set.comments?.length ?? 0) > 0 && (
+              <div className="json-preview-comments">
+                <strong>Comments</strong> <span className="hint-text">— notes on this Source, each tagged with what it&apos;s about</span>
+                <CommentList comments={set.comments!} />
+              </div>
             )}
             <div className="json-preview-detail">
               {TYPES.map(([t, name, unit]) => {
@@ -114,6 +126,24 @@ function PreviewRow({ set }: { set: PreviewSet }) {
         </tr>
       )}
     </>
+  );
+}
+
+const PARAM_LABEL: Record<string, string> = { rf: "RF", pri: "PRI", pw: "PW", scan: "Scan", sequence: "Sequence" };
+
+/** Comments found in the file: what each is about, what it says, and where it was. */
+function CommentList({ comments }: { comments: ImportComment[] }) {
+  return (
+    <ul className="json-preview-comment-list">
+      {comments.map((c, i) => (
+        <li key={i}>
+          <span className="note-param">{c.parameter ? (PARAM_LABEL[c.parameter] ?? c.parameter) + (c.sequence ? ` ${c.sequence}` : "") : "General"}</span> {c.text}{" "}
+          <span className="hint-text" title={c.where}>
+            ({c.where})
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -298,6 +328,20 @@ export function JsonImportModal({ emitterId, onSuccess, onClose }: JsonImportMod
                   </ul>
                 </details>
               )}
+              {(() => {
+                const general = preview.general_comments ?? [];
+                const onSources = preview.sets.reduce((k, x) => k + (x.comments?.length ?? 0), 0);
+                if (!general.length && !onSources) return null;
+                return (
+                  <details className="json-preview-comments" open={general.length > 0 && general.length <= 6}>
+                    <summary>
+                      {general.length + onSources} comment{general.length + onSources === 1 ? "" : "s"} found: {general.length} general — notes on the Emitter
+                      {onSources ? `; ${onSources} about parameters — notes on their Sources (open a Source below)` : ""}
+                    </summary>
+                    {general.length > 0 && <CommentList comments={general} />}
+                  </details>
+                );
+              })()}
               {preview.skipped.length > 0 && (
                 <details className="json-preview-skipped" open={preview.skipped.length <= 5}>
                   <summary>

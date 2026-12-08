@@ -7,6 +7,8 @@ from app.models.mode import ModeElement
 from app.models.parameter_sequence import ParameterSequence
 from app.models.source import Source
 from app.models.source_group import SourceGroup
+from app.models.emitter_note import EmitterNote
+from app.models.source_note import SourceNote
 from app.schemas.import_batch import ImportFieldIssue, ImportPayload, ImportValidationResult
 
 
@@ -101,6 +103,28 @@ def commit_import_payload(
                     sort_order=seq.sort_order,
                 )
             )
+        # The file's comments on this set's parameters: notes on its Source, tagged with the parameter.
+        for c in pset.comments:
+            db.add(
+                SourceNote(
+                    source_id=source.id,
+                    author_id=created_by,
+                    body=c.text if c.parameter != "sequence" or not c.sequence else f"{c.sequence}: {c.text}",
+                    parameter=c.parameter,
+                    imported_from=(payload.document_name or "import")[:255],
+                )
+            )
         created_sources.append(source)
+
+    # Its general comments: notes on the Emitter (one from a set says which).
+    for c in payload.general_comments:
+        db.add(
+            EmitterNote(
+                emitter_id=emitter_id,
+                author_id=created_by,
+                body=f"{c.set_name}: {c.text}" if c.set_name else c.text,
+                imported_from=(payload.document_name or "import")[:255],
+            )
+        )
 
     return batch, created_sources

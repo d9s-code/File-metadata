@@ -242,3 +242,54 @@ def test_the_chat_reads_what_a_source_holds(editor_client, fake_llm):  # noqa: F
     # The same name on two Emitters: it asks which.
     assert "Several Sources match" in results[3] and "Other Radar" in results[3]
     assert resp.json()["steps"][1]["label"] == "Source Source Reader Radar / Datasheet"
+
+
+def test_the_chat_reads_every_source_and_the_operational_modes_and_follows_corrections(editor_client, viewer_client, fake_llm):  # noqa: F811
+    e = editor_client.post("/emitters", json={"name": "Overview Radar"}).json()
+    g = editor_client.post(f"/emitters/{e['id']}/ew-groups", json={"name": "Track", "scan_min": 2, "scan_max": 2.5, "threat_priority": 80}).json()
+    a = editor_client.post(f"/emitters/{e['id']}/sources", json={"name": "Sheet A", "source_date": "2024-01-01", "description": "First"}).json()
+    editor_client.post(f"/emitters/{e['id']}/sources", json={"name": "Sheet B", "source_date": "2024-02-01", "description": "Second"})
+    editor_client.post(f"/emitters/{e['id']}/notes", json={"body": "Analyst: the 2024 sheets supersede the old ones."})
+    top = editor_client.post(
+        f"/emitters/{e['id']}/operational-modes",
+        json={"name": "TRACK", "description": "Fire control", "plan": {"rf": [{"min": 9400, "max": 9450}], "pri_stagger": [{"steps": [100, 102, 140]}]}},
+    ).json()
+    editor_client.post(
+        f"/emitters/{e['id']}/operational-modes",
+        json={"name": "Acquire", "parent_id": top["id"], "plan": {"pri_dwell_switch": True, "pri": [{"min": 1000, "dwell_pulses": 16}, {"min": 1200, "dwell_pulses": 4}]}},
+    )
+    # A correction: viewers can't, editors can; listed.
+    assert viewer_client.post(f"/emitters/{e['id']}/ai-corrections", json={"body": "x"}).status_code == 403
+    c = editor_client.post(f"/emitters/{e['id']}/ai-corrections", json={"body": "In these Sources pd-value is the PW."})
+    assert c.status_code == 201, c.text
+    assert [x["body"] for x in viewer_client.get(f"/emitters/{e['id']}/ai-corrections").json()] == ["In these Sources pd-value is the PW."]
+
+    fake_llm.replies = [
+        {"action": "get_emitter", "target": "Overview Radar"},
+        {"action": "get_sources", "target": "Overview Radar"},
+        {"action": "get_operational_modes", "target": "Overview Radar"},
+        {"action": "answer", "answer": "Done."},
+    ]
+    resp = _ask(editor_client, "Write Modes for Overview Radar from its sources.")
+    assert resp.status_code == 200, resp.text
+    overview, sources, ops = [r["messages"][-1]["content"] for r in fake_llm.requests[1:4]]
+    for result in (overview, sources, ops):
+        assert "Corrections from the analysts for this Emitter" in result and "pd-value is the PW" in result
+    assert "the 2024 sheets supersede" in overview
+    assert "- Track: scan 2–2.5 s, threat priority 80" in overview
+    assert "Operational modes (2): TRACK, Acquire" in overview
+    # Every Source in full, newest first.
+    assert sources.index("Source Sheet B") < sources.index("Source Sheet A") and "Description: First" in sources
+    # The tree, each with its plan.
+    assert "- TRACK [" in ops and "Fire control" in ops and "Stagger 100 / 102 / 140 µs" in ops and "RF 9400–9450 MHz" in ops
+    assert "  - Acquire [" in ops and "PRI, dwell & switch 1000 µs (16 pulses); 1200 µs (4 pulses)" in ops
+    body = resp.json()
+    # The Emitter it read, for a correction.
+    assert body["emitters"] == [{"id": e["id"], "name": "Overview Radar"}]
+    assert [s["label"] for s in body["steps"]] == ["Emitter Overview Radar", "Every Source of Overview Radar", "Operational modes of Overview Radar"]
+    # Changed and removed.
+    cid = c.json()["id"]
+    assert editor_client.patch(f"/emitters/{e['id']}/ai-corrections/{cid}", json={"body": "pd-value is PW."}).json()["body"] == "pd-value is PW."
+    assert editor_client.delete(f"/emitters/{e['id']}/ai-corrections/{cid}").status_code == 204
+    assert viewer_client.get(f"/emitters/{e['id']}/ai-corrections").json() == []
+    assert a["id"]

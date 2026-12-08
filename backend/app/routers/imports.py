@@ -228,6 +228,7 @@ def preview_json_import(
                 sequences=sequences,
                 name_taken=p.source_name in taken,
                 left_out=[note for note in skipped if f"in '{p.source_name}'" in note],
+                comments=p.comments,
             )
         )
     return JsonImportPreview(
@@ -237,6 +238,7 @@ def preview_json_import(
         element_count=result.element_count,
         sequence_count=result.sequence_count,
         skipped=skipped,
+        general_comments=payload.general_comments,
         issues=issues,
         valid=result.valid,
     )

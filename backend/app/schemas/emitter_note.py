@@ -15,4 +15,5 @@ class EmitterNoteOut(BaseModel):
     author_id: UUID | None = None
     author_username: str | None = Field(default=None, validation_alias=AliasPath("author", "username"))
     body: str
+    imported_from: str | None = None
     created_at: datetime

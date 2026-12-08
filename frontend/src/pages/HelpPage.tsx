@@ -861,7 +861,9 @@ export function HelpPage() {
               step, and a min above its max is swapped. Picking a file shows a <strong>preview</strong> first — the Sources it would make, with their Elements and
               sequences (open a row to list them), what would be left out, and anything that stops it — and nothing is
               saved until you press <strong>Import</strong>.
-            </p>
+             <strong>Comments</strong> in the file are found wherever they are — any key with &ldquo;comment&rdquo; in its name, like
+              general-comments or rf-comments — and kept as notes: general ones on the Emitter, a parameter&apos;s on its Source, tagged
+              RF, PRI, PW, Scan or Sequence (from the comment&apos;s name, else from where it sits). The preview lists them first.</p>
             <p>
               <strong>Batch add</strong> adds Elements (or a Sequence) to several Sources at once. Tick the Sources
               in the dialog — the ones selected in the table start ticked; <strong>All</strong> ticks every one. Pick
@@ -1081,7 +1083,9 @@ export function HelpPage() {
             MDFs, Intercepts — are links in the answer that open their page (a name that could mean two things isn&apos;t
             linked). It can&apos;t change anything, and it never sees accounts or the
             audit log.
-          </p>
+           It can read an Emitter&apos;s Sources in full and the operational modes you define, to propose Modes from. If it gets
+            something wrong, <strong>Correct this</strong> under its answer keeps the correction on the Emitter (its Setup tab, to change or
+            remove) — it&apos;s given it whenever it reads that Emitter.</p>
           <p>
             Your chats are kept (only you see them) in the list beside the conversation — <strong>☰</strong> shows or
             hides it. Click one to read it again and carry on; <strong>+ New chat</strong> starts another; hover one for{" "}

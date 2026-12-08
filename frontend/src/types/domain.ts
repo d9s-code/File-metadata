@@ -71,6 +71,8 @@ export interface EmitterNote {
   author_id: string | null;
   author_username: string | null;
   body: string;
+  /** The document it was imported from (a general comment in an import file). */
+  imported_from?: string | null;
   created_at: string;
 }
 
@@ -79,6 +81,10 @@ export interface SourceNote {
   author_id: string | null;
   author_username: string | null;
   body: string;
+  /** What it's about, from an import's parameter comments: rf, pri, pw, scan or sequence. */
+  parameter?: string | null;
+  /** The document it was imported from. */
+  imported_from?: string | null;
   created_at: string;
 }
 

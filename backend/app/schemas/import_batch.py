@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.mode_element import ModeElementCreate
 from app.schemas.parameter_sequence import ParameterSequenceCreate
+from app.services.json_import.comments import ImportComment
 
 
 class ParametricSetImport(BaseModel):
@@ -19,6 +20,8 @@ class ParametricSetImport(BaseModel):
     source_date: date
     elements: list[ModeElementCreate] = Field(default_factory=list)
     sequences: list[ParameterSequenceCreate] = Field(default_factory=list)
+    # Comments in the file about this set's parameters: each becomes a note on its Source, tagged with its parameter.
+    comments: list[ImportComment] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_nonempty(self) -> "ParametricSetImport":
@@ -31,6 +34,8 @@ class ImportPayload(BaseModel):
     document_name: str
     document_reference: str | None = None
     parametric_sets: list[ParametricSetImport]
+    # General comments in the file (or in a set, about no one parameter): each becomes a note on the Emitter.
+    general_comments: list[ImportComment] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_nonempty(self) -> "ImportPayload":
@@ -106,6 +111,8 @@ class JsonPreviewSet(BaseModel):
     name_taken: bool = False
     # What in this set can't be read and would be left out.
     left_out: list[str] = Field(default_factory=list)
+    # Comments about its parameters: notes on its Source.
+    comments: list[ImportComment] = Field(default_factory=list)
 
 
 class JsonImportPreview(BaseModel):
@@ -118,6 +125,8 @@ class JsonImportPreview(BaseModel):
     sequence_count: int
     # What in the file can't be read and would be left out, in words.
     skipped: list[str] = Field(default_factory=list)
+    # General comments (and those of a set left out): notes on the Emitter.
+    general_comments: list[ImportComment] = Field(default_factory=list)
     # Errors block the import; warnings don't.
     issues: list[ImportFieldIssue] = Field(default_factory=list)
     valid: bool

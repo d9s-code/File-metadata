@@ -6,6 +6,7 @@ from app.schemas.import_batch import ImportPayload, ParametricSetImport
 from app.schemas.mode_element import ModeElementCreate, ElementType
 from app.schemas.parameter_sequence import ParameterSequenceCreate, ParameterSequenceStepIn
 from app.core.enums import ElementType as CoreElementType
+from app.services.json_import.comments import find_comments
 
 
 def _parse_date_last_updated(raw: str | None) -> date | None:
@@ -179,6 +180,10 @@ def transform_json_to_payload(
     # We take the first file in the list as the document
     first_file = json_data[0]
 
+    # Every comment in the file: a set's parameter comments go with its Source, the rest on the Emitter.
+    comments = find_comments(first_file) if isinstance(first_file, dict) else []
+    general_comments = [c for c in comments if c.parameter is None]
+
     parametric_sets = []
     
     for pset_json in first_file.get("parametric_sets", []):
@@ -319,19 +324,24 @@ def transform_json_to_payload(
             or _parse_date_last_updated(pset_json.get("date_last_updated"))
             or date.today()
         )
+        own = [c for c in comments if c.parameter is not None and c.set_name == str(set_name)]
         if not elements and not sequences:
             notes.append(f"Parametric set '{set_name}': nothing in it could be read — left out")
+            # Its comments aren't lost: they go on the Emitter.
+            general_comments += own
             continue
         parametric_sets.append(ParametricSetImport(
             source_name=pset_json.get("set_id"),
             source_description=source_description,
             source_date=source_date,
             elements=elements,
-            sequences=sequences
+            sequences=sequences,
+            comments=own,
         ))
 
     return ImportPayload(
         document_name=first_file.get("file"),
         document_reference=first_file.get("notation"),
-        parametric_sets=parametric_sets
+        parametric_sets=parametric_sets,
+        general_comments=general_comments,
     )

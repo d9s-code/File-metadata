@@ -69,6 +69,15 @@ export const emittersApi = {
 };
 
 /** What importing a JSON file would create — nothing is saved. */
+/** A comment found in an import file: what it says, what it's about (none: general) and where it is. */
+export interface ImportComment {
+  text: string;
+  parameter: "rf" | "pri" | "pw" | "scan" | "sequence" | null;
+  set_name: string | null;
+  sequence: string | null;
+  where: string;
+}
+
 export interface JsonImportPreview {
   document_name: string;
   document_reference: string | null;
@@ -82,10 +91,14 @@ export interface JsonImportPreview {
     name_taken: boolean;
     /** What in this set can't be read and would be left out. */
     left_out: string[];
+    /** Comments about its parameters: notes on its Source. */
+    comments?: ImportComment[];
   }[];
   element_count: number;
   sequence_count: number;
   skipped: string[];
+  /** General comments (and those of a set left out): notes on the Emitter. */
+  general_comments?: ImportComment[];
   issues: { path: string; message: string; severity: "error" | "warning" }[];
   valid: boolean;
 }

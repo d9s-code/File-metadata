@@ -5,6 +5,9 @@ import { useHasRole } from "../../auth/RequireAuth";
 import { useConfirmDialog } from "./ConfirmDialog";
 import { ApiRequestError } from "../../api/client";
 
+/** A note's parameter tag (an imported parameter comment). */
+const PARAM_LABEL: Record<string, string> = { rf: "RF", pri: "PRI", pw: "PW", scan: "Scan", sequence: "Sequence" };
+
 type NoteEntry = EmitterNote | SourceNote | { id: string; author_id: string | null; author_username: string | null; body: string; created_at: string };
 
 /** A note's text, cut to a few lines (see .notes-feed-body) with a Show more
@@ -159,8 +162,10 @@ export function NotesFeed({
             {(visibleNotes ?? []).map((n) => (
               <li key={n.id} className="notes-feed-entry">
                 <div className="notes-feed-meta">
+                  {"parameter" in n && n.parameter && <span className="note-param">{PARAM_LABEL[n.parameter] ?? n.parameter}</span>}
                   <span>{n.author_username ?? "system"}</span>
                   <span className="hint-text">{formatDateTime(n.created_at)}</span>
+                  {"imported_from" in n && n.imported_from && <span className="hint-text">· comment imported from {n.imported_from}</span>}
                   {mayDelete(n) && (
                     <button type="button" className="link-button link-button-danger" onClick={() => void handleDelete(n.id)}>
                       Delete

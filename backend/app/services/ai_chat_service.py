@@ -44,7 +44,11 @@ from app.models.emitter import Emitter
 from app.models.ew_group import EwGroup
 from app.models.intercept import Intercept, InterceptEntry, InterceptEntryMode
 from app.models.mdf import Mdf, MdfPlatformLink
+from app.models.ai_correction import AiCorrection
+from app.models.emitter_note import EmitterNote
+from app.models.emitter_scan import EmitterScan
 from app.models.mode import Mode, ModeElement, ModeExtraSource, ModeLine
+from app.models.operational_mode import OperationalMode
 from app.models.parameter_sequence import ParameterSequence
 from app.models.source_note import SourceNote
 from app.models.platform import Platform, PlatformEmitterLink
@@ -97,6 +101,8 @@ Action = Literal[
     "get_ambiguity",
     "get_intercept",
     "get_source",
+    "get_sources",
+    "get_operational_modes",
     "search_docs",
     "propose_modes",
     "propose_mode_edits",
@@ -108,7 +114,8 @@ class ChatStep(BaseModel):
     query: str | None = Field(None, description="search / search_docs: the words to look for")
     target: str | None = Field(
         None,
-        description="get_emitter / get_tests / get_platform / get_mdf / get_ambiguity / get_intercept / get_source: a name, "
+        description="get_emitter / get_sources / get_operational_modes / get_tests / get_platform / get_mdf / get_ambiguity / "
+        "get_intercept / get_source: a name, "
         "designation or id (get_source: its id from get_emitter, or 'Emitter / Source name'); list_emitters: a Platform "
         "to list the Emitters of (optional)",
     )
@@ -149,7 +156,13 @@ You can look things up, one lookup per reply, before answering:
 word has to match; if nothing does, it says what matches some of the words, and what mentions them in notes.
 - list_emitters (status, target: a Platform — both optional): Emitters with their status, Modes, assignee and \
 SIM results.
-- get_emitter (target): an Emitter's details, its Sources (each with its id), and all its Modes with their values.
+- get_emitter (target): an Emitter's details and analyst notes, its EW groups (scan range, threat priority), scans, \
+operational modes (names), Sources (each with its id), and all its Modes with their values.
+- get_sources (target: an Emitter): every one of its Sources in full, as get_source gives one — read them all at \
+once before writing Modes from them.
+- get_operational_modes (target: an Emitter): the analysts' operational modes, as a tree — each with its plan (RF, \
+PRI values, dwell & switch with each element's pulses, staggers, jittered PRIs, PW, how they change), its scans, its \
+timeline and on/off periods, and the Modes linked to it. What the radar transmits, as the analysts planned it.
 - get_source (target: a Source's id from get_emitter, or "Emitter / Source name"): what a Source holds — its Emitter, \
 date, type, group, description and legacy terms, its notes, the parameter values and sequences it was imported or \
 written with, and the Modes that come from it. A Source belongs to one Emitter; Modes name the Sources they come from.
@@ -185,6 +198,8 @@ missing.
 - If a name matches several things, or nothing, search before giving up; ask the user only if it stays unclear.
 - Look up before answering any question about the library's contents; don't look up for general questions.
 - Write numbers exactly as given, with their units (MHz, µs).
+- "Corrections from the analysts" with an Emitter's data are what they told you that you, or the data, got wrong: \
+follow them over anything else you read of that Emitter, and say so when one decides an answer.
 - Documentation sections are numbered [S1], [S2] …: cite the one a sentence relies on, like [S2], and only for \
 what it says. It never overrides the library's data.
 - Each section is marked documentation, test result or analysis. A test result is what one test observed: say \
@@ -411,6 +426,35 @@ def get_emitter(db: Session, step: ChatStep) -> str:
     if emitter.assignee_id:
         assignee = db.get(User, emitter.assignee_id)
         lines.append(f"Assigned to: {assignee.username if assignee else '?'}")
+    fix = _corrections(db, emitter.id)
+    if fix:
+        lines.insert(0, fix + "\n")
+    notes = db.execute(select(EmitterNote).where(EmitterNote.emitter_id == emitter.id).order_by(EmitterNote.created_at.desc())).scalars().all()
+    if notes:
+        lines.append(f"Analyst notes ({len(notes)}, newest first):")
+        lines += [f"- {day_text(n.created_at.date())}: {n.body.strip()[:600]}" for n in notes[:15]]
+    groups = db.execute(select(EwGroup).where(EwGroup.emitter_id == emitter.id).order_by(EwGroup.sort_order, EwGroup.name)).scalars().all()
+    if groups:
+        lines.append("EW groups:")
+        for g in groups:
+            bits = []
+            if g.scan_min is not None or g.scan_max is not None:
+                bits.append(f"scan {_span(g.scan_min, g.scan_max, g.scan_delta)} s")
+            if g.threat_priority is not None:
+                bits.append(f"threat priority {g.threat_priority}")
+            if g.ageout is not None:
+                bits.append(f"ageout {_n(g.ageout)} s")
+            lines.append(f"- {g.name}" + (f": {', '.join(bits)}" if bits else ""))
+    scans = db.execute(select(EmitterScan).where(EmitterScan.emitter_id == emitter.id).order_by(EmitterScan.sort_order)).scalars().all()
+    if scans:
+        lines.append("Scans:")
+        for sc in scans:
+            params = ", ".join(f"{k.replace('_', ' ')} {_n(v)}" for k, v in (sc.params or {}).items() if isinstance(v, (int, float)))
+            beam = f", beam {_n(sc.beam_az_deg)}°" if sc.beam_az_deg is not None else ""
+            lines.append(f"- {sc.name} ({sc.pattern}{beam})" + (f": {params}" if params else ""))
+    ops = db.execute(select(OperationalMode.name).where(OperationalMode.emitter_id == emitter.id).order_by(OperationalMode.sort_order)).scalars().all()
+    if ops:
+        lines.append(f"Operational modes ({len(ops)}): {', '.join(ops[:30])}" + (" …" if len(ops) > 30 else "") + " — get_operational_modes for their plans.")
     sources = db.execute(
         select(Source).where(Source.emitter_id == emitter.id).order_by(Source.source_date.desc())
     ).scalars().all()
@@ -698,6 +742,18 @@ def get_intercept(db: Session, step: ChatStep) -> str:
     return "\n".join(lines)
 
 
+def _corrections(db: Session, emitter_id) -> str | None:
+    """What the analysts told the chat it got wrong about an Emitter — given with everything read of it."""
+    rows = db.execute(
+        select(AiCorrection).where(AiCorrection.emitter_id == emitter_id).order_by(AiCorrection.created_at)
+    ).scalars().all()
+    if not rows:
+        return None
+    return "Corrections from the analysts for this Emitter — follow them over anything else you read of it:\n" + "\n".join(
+        f"- {c.body.strip()}" for c in rows
+    )
+
+
 def _find_source(db: Session, target: str | None) -> tuple[Source | None, str | None]:
     """A Source by id, by "Emitter / Source name", or by its name when only one Emitter has a Source of that name."""
     if not target or not target.strip():
@@ -728,13 +784,10 @@ def _find_source(db: Session, target: str | None) -> tuple[Source | None, str | 
     return None, f'Several Sources match "{name}": ' + "; ".join(f"{r.name} on {names.get(r.emitter_id, '?')} [{r.id}]" for r in rows) + ". Ask by id."
 
 
-def get_source(db: Session, step: ChatStep) -> str:
-    src, why = _find_source(db, step.target)
-    if src is None:
-        return why
-    emitter = db.get(Emitter, src.emitter_id)
+def _source_lines(db: Session, src: Source) -> list[str]:
+    """What a Source holds: its date, type, group, description, legacy terms, notes, Elements, sequences and Modes."""
     lines = [
-        f"Source {src.name} [{src.id}] of Emitter {_label(emitter) if emitter else '?'} [{src.emitter_id}]",
+        f"Source {src.name} [{src.id}]",
         f"Dated {day_text(src.source_date)}" + (f", type {src.source_type}" if src.source_type else "") + (f", in group {src.group.name}" if src.group else ""),
     ]
     if src.description and src.description.strip():
@@ -789,6 +842,149 @@ def get_source(db: Session, step: ChatStep) -> str:
     ).all()
     lines.append(f"Modes from it ({len(rows)}):" if rows else "No Mode comes from it.")
     lines += [f"- {_mode_line(m, line)}" for m, line in rows[:MODES_LISTED]]
+    return lines
+
+
+def get_source(db: Session, step: ChatStep) -> str:
+    src, why = _find_source(db, step.target)
+    if src is None:
+        return why
+    emitter = db.get(Emitter, src.emitter_id)
+    lines = _source_lines(db, src)
+    lines[0] = f"Source {src.name} [{src.id}] of Emitter {_label(emitter) if emitter else '?'} [{src.emitter_id}]"
+    fix = _corrections(db, src.emitter_id)
+    return "\n".join(([fix, ""] if fix else []) + lines)
+
+
+# get_sources: every Source in full, up to this much; the rest named, to read one at a time.
+SOURCES_CHARS = 30_000
+
+
+def get_sources(db: Session, step: ChatStep) -> str:
+    emitter, why = _resolve(db, Emitter, step.target)
+    if emitter is None:
+        return why
+    sources = db.execute(select(Source).where(Source.emitter_id == emitter.id).order_by(Source.source_date.desc(), Source.name)).scalars().all()
+    head = [f"Emitter {_label(emitter)} [{emitter.id}]: {len(sources)} Source{'' if len(sources) == 1 else 's'}, newest first."]
+    fix = _corrections(db, emitter.id)
+    if fix:
+        head += [fix]
+    if not sources:
+        return "\n".join(head + ["It has no Sources."])
+    out = "\n".join(head)
+    left: list[Source] = []
+    for src in sources:
+        block = "\n\n" + "\n".join(_source_lines(db, src))
+        if left or len(out) + len(block) > SOURCES_CHARS:
+            left.append(src)
+        else:
+            out += block
+    if left:
+        out += "\n\nNot shown here, to fit — read each with get_source:\n" + "\n".join(f"- {s.name} [{s.id}]" for s in left)
+    return out
+
+
+def _vals(items, unit: str) -> str:
+    """Planned values: "9400–9450 MHz (note)", each with its own PW when paired, its dwell when dwell & switch."""
+    out = []
+    for v in items or []:
+        lo, hi = v.get("min"), v.get("max")
+        text = f"{_span(lo, hi)} {unit}"
+        extra = []
+        if v.get("dwell_pulses"):
+            extra.append(f"{_n(v['dwell_pulses'])} pulses")
+        if v.get("dwell_ms"):
+            extra.append(f"{_n(v['dwell_ms'])} ms")
+        if v.get("pw_min") is not None:
+            extra.append(f"PW {_span(v['pw_min'], v.get('pw_max'))} µs")
+        if v.get("param_name"):
+            extra.append(f'"{v["param_name"]}"')
+        if v.get("note"):
+            extra.append(str(v["note"]))
+        out.append(text + (f" ({', '.join(extra)})" if extra else ""))
+    return "; ".join(out)
+
+
+def _plan_lines(plan: dict | None) -> list[str]:
+    """An operational mode's plan, in a few lines (none: it plans nothing — it takes the one above it's)."""
+    if not plan:
+        return []
+    lines = []
+    beh = lambda b: f" — changes {b.get('changes')} to {b.get('changes')}{', ' + b['order'] if b.get('order') else ''}" if b else ""  # noqa: E731
+    if plan.get("rf"):
+        lines.append(f"RF {_vals(plan['rf'], 'MHz')}{beh(plan.get('rf_behaviour'))}")
+    if plan.get("pri"):
+        kind = "PRI, dwell & switch" if plan.get("pri_dwell_switch") else "PRI"
+        lines.append(f"{kind} {_vals(plan['pri'], 'µs')}{beh(plan.get('pri_behaviour'))}")
+    for st in plan.get("pri_stagger") or []:
+        steps = " / ".join(_n(x) for x in st.get("steps") or [])
+        bits = [f"frame ±{_n(st['frame_time_delta_us'])} µs"] if st.get("frame_time_delta_us") else []
+        if st.get("pw_steps"):
+            bits.append("PW per step " + " / ".join(_n(x) for x in st["pw_steps"]) + " µs")
+        if st.get("note"):
+            bits.append(str(st["note"]))
+        lines.append(f"Stagger {steps} µs" + (f" ({', '.join(bits)})" if bits else ""))
+    for j in plan.get("pri_jittered") or []:
+        jit = ", ".join(f"±{_span(x.get('min'), x.get('max'))} {'%' if x.get('unit') == 'percent' else 'µs'}" for x in j.get("jitter") or [])
+        lines.append(f"Jittered PRI {_span(j.get('min'), j.get('max'))} µs, jitter {jit}" + (f" ({j['note']})" if j.get("note") else ""))
+    if plan.get("pw"):
+        lines.append(f"PW {_vals(plan['pw'], 'µs')}{beh(plan.get('pw_behaviour'))}")
+    if plan.get("pri_pw_paired"):
+        lines.append("PW goes with each PRI (or stagger step), pulse to pulse")
+    return lines
+
+
+def get_operational_modes(db: Session, step: ChatStep) -> str:
+    emitter, why = _resolve(db, Emitter, step.target)
+    if emitter is None:
+        return why
+    ops = db.execute(select(OperationalMode).where(OperationalMode.emitter_id == emitter.id).order_by(OperationalMode.sort_order, OperationalMode.name)).scalars().all()
+    head = [f"Emitter {_label(emitter)} [{emitter.id}]: {len(ops)} operational mode{'' if len(ops) == 1 else 's'}."]
+    fix = _corrections(db, emitter.id)
+    if fix:
+        head.append(fix)
+    if not ops:
+        return "\n".join(head + ["None defined yet."])
+    scans = {sc.id: sc.name for sc in db.execute(select(EmitterScan).where(EmitterScan.emitter_id == emitter.id)).scalars()}
+    modes = db.execute(select(Mode).join(EwGroup, Mode.ew_group_id == EwGroup.id).where(EwGroup.emitter_id == emitter.id)).scalars().all()
+    mode_names = {m.id: m.name for m in modes}
+    linked: dict[str, list[str]] = {}
+    for m in modes:
+        for oid in m.operational_mode_ids or ([str(m.operational_mode_id)] if m.operational_mode_id else []):
+            linked.setdefault(str(oid), []).append(m.name)
+    children: dict = {}
+    for o in ops:
+        children.setdefault(o.parent_id, []).append(o)
+    lines = head + ["A plan it lacks a parameter of comes from the one above it."]
+
+    def walk(o: OperationalMode, depth: int):
+        pad = "  " * depth
+        lines.append(f"{pad}- {o.name} [{o.id}]" + (f": {o.description.strip()}" if o.description and o.description.strip() else ""))
+        for pl in _plan_lines(o.plan):
+            lines.append(f"{pad}  {pl}")
+        sc = [scans.get(uuid.UUID(str(x)), "?") for x in (o.scan_ids or ([o.scan_id] if o.scan_id else []))]
+        if sc:
+            lines.append(f"{pad}  Scans: {', '.join(sc)}")
+        em = o.emission or {}
+        if em.get("timeline"):
+            steps = []
+            for it in em["timeline"]:
+                if it.get("kind") == "off":
+                    steps.append(f"off {_n(it.get('ms'))} ms")
+                else:
+                    mid = it.get("mode_id")
+                    name = mode_names.get(uuid.UUID(str(mid)), "?") if mid else "?"
+                    steps.append(f"{name} for {_n(it['pulses'])} pulses" if it.get("pulses") else f"{name} for {_n(it.get('ms'))} ms")
+            lines.append(f"{pad}  Timeline: {' → '.join(steps)} (repeated)")
+        if em.get("on_s") or em.get("off_s"):
+            lines.append(f"{pad}  On {_n(em.get('on_s'))} s, off {_n(em.get('off_s'))} s")
+        names = linked.get(str(o.id), [])
+        lines.append(f"{pad}  Modes: {', '.join(names[:40])}" + (f" (and {len(names) - 40} more)" if len(names) > 40 else "") if names else f"{pad}  Modes: none linked")
+        for c in children.get(o.id, []):
+            walk(c, depth + 1)
+
+    for root in children.get(None, []):
+        walk(root, 0)
     return "\n".join(lines)
 
 
@@ -804,7 +1000,12 @@ TOOLS = {
     "get_ambiguity": get_ambiguity,
     "get_intercept": get_intercept,
     "get_source": get_source,
+    "get_sources": get_sources,
+    "get_operational_modes": get_operational_modes,
 }
+
+# Lookups that may run longer than RESULT_CHARS (every Source in full; the whole tree).
+RESULT_LIMITS = {"get_sources": SOURCES_CHARS + 2_000, "get_operational_modes": 20_000}
 
 
 def _step_label(step: ChatStep) -> str:
@@ -827,7 +1028,8 @@ def _step_label(step: ChatStep) -> str:
         bits = [f"status {step.status}" if step.status else "", f"on {step.target}" if step.target else ""]
         return "Emitters " + " ".join(b for b in bits if b) if any(bits) else "All Emitters"
     kind = {"get_emitter": "Emitter", "get_tests": "Tests of", "get_platform": "Platform", "get_mdf": "MDF",
-            "get_ambiguity": "Ambiguity check of", "get_intercept": "Intercept", "get_source": "Source"}[step.action]
+            "get_ambiguity": "Ambiguity check of", "get_intercept": "Intercept", "get_source": "Source",
+            "get_sources": "Every Source of", "get_operational_modes": "Operational modes of"}[step.action]
     return f"{kind} {step.target or '?'}"
 
 
@@ -850,7 +1052,9 @@ def page_context(db: Session, page: str | None) -> str | None:
     item = db.get(model, uuid.UUID(raw))
     if item is None or getattr(item, "is_deleted", False):
         return None
-    return f'The user is looking at {label} "{item.name}" [{item.id}] — "this" in a question likely means it.'
+    where = f'The user is looking at {label} "{item.name}" [{item.id}] — "this" in a question likely means it.'
+    fix = _corrections(db, item.id) if model is Emitter else None
+    return f"{where}\n{fix}" if fix else where
 
 
 def _question_terms(text: str) -> list[str]:
@@ -898,6 +1102,23 @@ def remembered(db: Session, messages: list[dict]) -> list[str]:
 
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def answer_emitters(db: Session, looked_up: str, page: str | None) -> list[dict]:
+    """The Emitters an answer read — by the ids in what it looked up, an Emitter's own and its Sources' — and the one
+    on the page, the page's first. For "Correct this"."""
+    ids = {uuid.UUID(x) for x in set(_UUID.findall(looked_up))}
+    m = _PAGE.match(page or "")
+    page_id = uuid.UUID(m.group(2)) if m and m.group(1) in ("emitters", "ambiguity/emitter") else None
+    if page_id:
+        ids.add(page_id)
+    if not ids:
+        return []
+    emitter_ids = set(db.execute(select(Emitter.id).where(Emitter.id.in_(ids))).scalars())
+    emitter_ids |= set(db.execute(select(Source.emitter_id).where(Source.id.in_(ids))).scalars())
+    rows = db.execute(_live_emitters(db).where(Emitter.id.in_(emitter_ids))).scalars().all()
+    rows.sort(key=lambda e: (e.id != page_id, e.name.lower()))
+    return [{"id": str(e.id), "name": _label(e)} for e in rows[:10]]
 
 
 def answer_links(db: Session, looked_up: str, answer: str) -> list[dict]:
@@ -1048,7 +1269,7 @@ def chat(
             result = ai_mode_edits.summary_for_model(edit_proposals) if edit_proposals else "No edits were given."
         else:
             result = TOOLS[reply.action](db, reply)
-        result = _clip(result)
+        result = _clip(result, RESULT_LIMITS.get(reply.action, RESULT_CHARS))
         given.append(result)
         # A proposal isn't a lookup to run again with the next question.
         args = None if reply.action in ("propose_modes", "propose_mode_edits") else _lookup_args(reply)
@@ -1073,6 +1294,8 @@ def chat(
         "links": answer_links(db, "\n".join(given), answer),
         # What was looked up earlier and given again with this question.
         "remembered": len(memory),
+        # The Emitters this answer read (and the page's): what a correction to it can be about.
+        "emitters": answer_emitters(db, "\n".join(given), page),
         "model": model,
         "seconds": round(totals["seconds"], 1),
         "prompt_tokens": totals["prompt_tokens"],

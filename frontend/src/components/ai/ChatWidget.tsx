@@ -28,6 +28,7 @@ import { relativeTime } from "../common/backupFormat";
 import { useConfirmDialog } from "../common/ConfirmDialog";
 import { Modal } from "../common/Modal";
 import { useHasRole } from "../../auth/RequireAuth";
+import { CorrectThis } from "./AiCorrections";
 import { useAppSettings } from "../../state/hooks/useDwells";
 import { ProposalPreview } from "./ProposalPreview";
 import { EditProposalPreview } from "./EditProposalPreview";
@@ -172,6 +173,7 @@ function AnswerDetails({ reply }: { reply: ChatReply }) {
           )}
         </details>
       )}
+      {reply.emitters && reply.emitters.length > 0 && <CorrectThis emitters={reply.emitters} />}
       <span className="chat-meta">
         {reply.model} · {reply.seconds}s{reply.page ? " · knew this page" : ""}
         {reply.remembered ? ` · used ${reply.remembered} earlier lookup${reply.remembered === 1 ? "" : "s"}` : ""}

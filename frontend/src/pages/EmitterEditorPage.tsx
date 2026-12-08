@@ -40,6 +40,7 @@ import { DuplicateEmitterModal } from "../components/emitters/DuplicateEmitterMo
 import { EmitterPinsChip } from "../components/emitters/EmitterPinsChip";
 import { LatestVersion } from "../components/versioning/SaveVersionButton";
 import { useEmitterVersions } from "../state/hooks/useEmitterVersions";
+import { EmitterAiCorrections } from "../components/ai/AiCorrections";
 
 type Tab = "modes" | "operational" | "setup" | "intercepts" | "tests" | "files" | "audit";
 const TABS: readonly Tab[] = ["modes", "operational", "setup", "intercepts", "tests", "files", "audit"];
@@ -424,6 +425,7 @@ export function EmitterEditorPage() {
         />
         <ElementOverview emitterId={emitter.id} ewGroups={ewGroups ?? []} />
         <ElementCoverage emitterId={emitter.id} />
+        <EmitterAiCorrections emitterId={emitter.id} />
       </div>
       </Activity>
 
